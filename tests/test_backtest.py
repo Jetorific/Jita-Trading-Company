@@ -121,8 +121,8 @@ class TestQueueFillModel(unittest.TestCase):
         self.assertEqual(len(buys_queue), 0)    # queue blocked by the 500-unit wall
 
     def test_queue_fills_once_wall_consumed(self):
-        # Same setup, but a third step drains the wall at 100. The crossed flag is
-        # sticky, so the buy fills once the queue ahead is gone.
+        # Same setup, but a third step drains the wall at 100. The order is now
+        # at the front of the queue and fills proportionally to the ask depth.
         book0 = make_book(34, 10000002, bids=[(100, 500)], asks=[(110, 500)])
         book1 = make_book(34, 10000002, bids=[(100, 500)], asks=[(99, 500)])
         book2 = make_book(34, 10000002, bids=[], asks=[(99, 500)])
@@ -133,16 +133,36 @@ class TestQueueFillModel(unittest.TestCase):
         ])
         r = run_backtest(self.strat, source, self.cfg, fill_model="queue")
         buys = [t for t in r.trades if t["action"] == "buy"]
-        self.assertEqual(len(buys), 1)
+        self.assertGreaterEqual(len(buys), 1)
         self.assertEqual(buys[0]["price"], 100)  # filled at the resting price
 
-    def test_queue_never_more_fills_than_resting(self):
-        # On synthetic data, the queue model must be at least as conservative as
-        # resting (fewer or equal fills) — it only adds a constraint.
+    def test_queue_partial_fills_carry_over(self):
+        # buy@100 (volume 10_000) fills 500 at step 1 (thin ask side), then the
+        # remaining 9_500 at step 2 when more ask depth appears.
+        book0 = make_book(34, 10000002, bids=[(100, 500)], asks=[(110, 500)])
+        book1 = make_book(34, 10000002, bids=[], asks=[(99, 500)])
+        book2 = make_book(34, 10000002, bids=[], asks=[(99, 10000)])
+        source = FixedSource([
+            (0, {10000002: snap(10000002, {34: book0})}),
+            (1, {10000002: snap(10000002, {34: book1})}),
+            (2, {10000002: snap(10000002, {34: book2})}),
+        ])
+        r = run_backtest(self.strat, source, self.cfg, fill_model="queue")
+        buys = [t for t in r.trades if t["action"] == "buy"]
+        self.assertEqual(len(buys), 2)                          # two partial fills
+        self.assertEqual(buys[0]["volume"], 500)               # step 1: thin ask side
+        self.assertEqual(buys[1]["volume"], 9500)              # step 2: the remainder
+        self.assertEqual(sum(t["volume"] for t in buys), 10000)  # total = order volume
+
+    def test_queue_fills_no_more_volume_than_resting(self):
+        # On synthetic data, the queue model must fill no more total volume than
+        # resting — it only adds constraints (queue position + proportional depth).
         source = SyntheticSource(type_ids=[34], steps=20, seed=3)
         r_rest = run_backtest(self.strat, source, self.cfg, fill_model="resting")
         r_queue = run_backtest(self.strat, source, self.cfg, fill_model="queue")
-        self.assertLessEqual(r_queue.num_trades, r_rest.num_trades)
+        vol_rest = sum(t["volume"] for t in r_rest.trades)
+        vol_queue = sum(t["volume"] for t in r_queue.trades)
+        self.assertLessEqual(vol_queue, vol_rest)
 
 
 class TestSyntheticSource(unittest.TestCase):

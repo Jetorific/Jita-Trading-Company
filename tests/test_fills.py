@@ -37,73 +37,68 @@ class TestQueuePositionBuy(unittest.TestCase):
     def test_place_seeds_ahead_with_same_price_volume(self):
         # A buy@100 joins behind the existing 500 at 100 (and any better bids).
         book = make_book(34, 10000002, bids=[(100, 500), (101, 200)], asks=[(110, 500)])
-        qp = QueuePosition.place(book, is_buy=True, price=100)
+        qp = QueuePosition.place(book, is_buy=True, price=100, volume=1000)
         self.assertEqual(qp.ahead, 700)        # 500 @100 + 200 @101 (better)
-        self.assertFalse(qp.crossed)
-
-    def test_no_fill_until_market_crosses(self):
-        book0 = make_book(34, 10000002, bids=[(100, 500)], asks=[(110, 500)])
-        qp = QueuePosition.place(book0, is_buy=True, price=100)
-        # market never crosses (ask stays above 100), queue drains anyway
-        book1 = make_book(34, 10000002, bids=[], asks=[(110, 500)])
-        self.assertFalse(qp.update(book1))     # ahead -> 0 but not crossed
+        self.assertEqual(qp.remaining, 1000)
 
     def test_wall_blocks_fill_even_when_market_crosses(self):
         # buy@100 with a 500-unit wall at 100; market crosses (ask 99) but the
         # wall is still there -> no fill.
         book0 = make_book(34, 10000002, bids=[(100, 500)], asks=[(110, 500)])
-        qp = QueuePosition.place(book0, is_buy=True, price=100)
+        qp = QueuePosition.place(book0, is_buy=True, price=100, volume=1000)
         book1 = make_book(34, 10000002, bids=[(100, 500)], asks=[(99, 500)])
-        self.assertFalse(qp.update(book1))     # crossed but ahead is still 500 -> no fill
-        self.assertTrue(qp.crossed)            # market has crossed our price
+        self.assertEqual(qp.update(book1), 0)  # ahead=500 -> blocked
 
-    def test_fills_once_wall_consumed_and_market_crossed(self):
+    def test_fills_proportionally_to_opposite_depth(self):
+        # Queue clear + market crossed; opposite-side depth (500) < remaining (1000)
+        # -> partial fill of 500, remainder carries over.
         book0 = make_book(34, 10000002, bids=[(100, 500)], asks=[(110, 500)])
-        qp = QueuePosition.place(book0, is_buy=True, price=100)
-        # step 1: market crosses (ask 99), wall partially eaten (500 -> 200)
-        book1 = make_book(34, 10000002, bids=[(100, 200)], asks=[(99, 500)])
-        self.assertFalse(qp.update(book1))     # crossed but ahead=200
-        self.assertEqual(qp.ahead, 200)
-        # step 2: wall fully consumed (200 -> 0)
-        book2 = make_book(34, 10000002, bids=[], asks=[(99, 500)])
-        self.assertTrue(qp.update(book2))      # crossed (sticky) + ahead=0 -> fill
+        qp = QueuePosition.place(book0, is_buy=True, price=100, volume=1000)
+        book1 = make_book(34, 10000002, bids=[], asks=[(99, 500)])  # wall gone, crossed
+        self.assertEqual(qp.update(book1), 500)   # fills min(1000, 500)
+        self.assertEqual(qp.remaining, 500)
 
-    def test_crossed_is_sticky(self):
-        # market crosses at step 1, moves away at step 2, wall consumed at step 3
-        book0 = make_book(34, 10000002, bids=[(100, 100)], asks=[(110, 500)])
-        qp = QueuePosition.place(book0, is_buy=True, price=100)
-        book1 = make_book(34, 10000002, bids=[(100, 100)], asks=[(99, 500)])   # cross
-        qp.update(book1)
-        book2 = make_book(34, 10000002, bids=[(100, 100)], asks=[(105, 500)])  # moves away
-        self.assertFalse(qp.update(book2))     # ahead still 100
-        book3 = make_book(34, 10000002, bids=[], asks=[(105, 500)])             # wall gone
-        self.assertTrue(qp.update(book3))      # sticky crossed + ahead=0 -> fill
+    def test_remainder_fills_on_later_step(self):
+        book0 = make_book(34, 10000002, bids=[(100, 500)], asks=[(110, 500)])
+        qp = QueuePosition.place(book0, is_buy=True, price=100, volume=1000)
+        book1 = make_book(34, 10000002, bids=[], asks=[(99, 500)])
+        qp.update(book1)                          # fills 500
+        book2 = make_book(34, 10000002, bids=[], asks=[(99, 1000)])  # more depth
+        self.assertEqual(qp.update(book2), 500)   # fills the remaining 500
+        self.assertEqual(qp.remaining, 0)
+
+    def test_no_fill_when_opposite_side_absent(self):
+        # Queue clear but no asks at/below our bid -> nothing to fill against.
+        book0 = make_book(34, 10000002, bids=[(100, 500)], asks=[(110, 500)])
+        qp = QueuePosition.place(book0, is_buy=True, price=100, volume=1000)
+        book1 = make_book(34, 10000002, bids=[], asks=[(110, 500)])  # wall gone, ask 110 > 100
+        self.assertEqual(qp.update(book1), 0)
 
     def test_none_book_is_noop(self):
         book0 = make_book(34, 10000002, bids=[(100, 100)], asks=[(110, 500)])
-        qp = QueuePosition.place(book0, is_buy=True, price=100)
-        self.assertFalse(qp.update(None))
-        self.assertEqual(qp.ahead, 100)        # unchanged
+        qp = QueuePosition.place(book0, is_buy=True, price=100, volume=1000)
+        self.assertEqual(qp.update(None), 0)
+        self.assertEqual(qp.remaining, 1000)      # unchanged
 
 
 class TestQueuePositionSell(unittest.TestCase):
-    def test_sell_fills_when_bid_crosses_and_queue_consumed(self):
-        # sell@100 with a 500-unit wall at 100; bid rises to 101 (crosses) but
-        # wall remains -> no fill; wall consumed -> fill.
+    def test_sell_fills_proportionally(self):
+        # sell@100 with a 500-unit wall at 100; bid rises to 101 (crosses) but the
+        # wall remains -> no fill; wall consumed -> partial fill up to bid depth.
         book0 = make_book(34, 10000002, bids=[(99, 500)], asks=[(100, 500)])
-        qp = QueuePosition.place(book0, is_buy=False, price=100)
+        qp = QueuePosition.place(book0, is_buy=False, price=100, volume=1000)
         self.assertEqual(qp.ahead, 500)        # asks <= 100
         book1 = make_book(34, 10000002, bids=[(101, 500)], asks=[(100, 500)])  # bid crosses
-        self.assertFalse(qp.update(book1))     # crossed but ahead still 500 -> no fill
-        self.assertTrue(qp.crossed)
-        book2 = make_book(34, 10000002, bids=[(101, 500)], asks=[])            # wall gone
-        self.assertTrue(qp.update(book2))      # crossed + ahead=0 -> fill
+        self.assertEqual(qp.update(book1), 0)  # ahead=500 -> blocked
+        book2 = make_book(34, 10000002, bids=[(101, 300)], asks=[])            # wall gone, bid depth 300
+        self.assertEqual(qp.update(book2), 300)  # fills min(1000, 300)
+        self.assertEqual(qp.remaining, 700)
 
-    def test_sell_no_fill_without_cross(self):
+    def test_sell_no_fill_without_opposite_depth(self):
         book0 = make_book(34, 10000002, bids=[(99, 500)], asks=[(100, 500)])
-        qp = QueuePosition.place(book0, is_buy=False, price=100)
-        book1 = make_book(34, 10000002, bids=[(99, 500)], asks=[])  # queue drained, no cross
-        self.assertFalse(qp.update(book1))
+        qp = QueuePosition.place(book0, is_buy=False, price=100, volume=1000)
+        book1 = make_book(34, 10000002, bids=[], asks=[])  # queue drained, no bids
+        self.assertEqual(qp.update(book1), 0)
 
 
 if __name__ == "__main__":

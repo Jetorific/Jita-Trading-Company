@@ -299,19 +299,24 @@ class BacktestEngine:
             return self._run_queue()
         return self._run_immediate()
 
-    def _apply_fill(self, opp, ts, trades: list, realized_events: list) -> None:
-        """Apply a filled opportunity to the portfolio and record it."""
+    def _apply_fill(self, opp, ts, trades: list, realized_events: list,
+                    volume: int | None = None) -> None:
+        """Apply a filled opportunity to the portfolio and record it.
+
+        `volume` allows partial fills (the queue fill model fills incrementally);
+        it defaults to the opportunity's full volume."""
+        vol = opp.volume if volume is None else volume
         if opp.action == "buy":
-            self.portfolio.apply_buy(opp.type_id, opp.region_id, opp.volume, opp.price)
+            self.portfolio.apply_buy(opp.type_id, opp.region_id, vol, opp.price)
             trades.append({"ts": ts, "type_id": opp.type_id, "region_id": opp.region_id,
-                           "action": "buy", "price": opp.price, "volume": opp.volume, "pnl": None})
+                           "action": "buy", "price": opp.price, "volume": vol, "pnl": None})
         else:
             pnl_before = self.portfolio.realized_pnl
-            self.portfolio.apply_sell(opp.type_id, opp.region_id, opp.volume, opp.price)
+            self.portfolio.apply_sell(opp.type_id, opp.region_id, vol, opp.price)
             pnl_delta = self.portfolio.realized_pnl - pnl_before
             realized_events.append((ts, pnl_delta))
             trades.append({"ts": ts, "type_id": opp.type_id, "region_id": opp.region_id,
-                           "action": "sell", "price": opp.price, "volume": opp.volume, "pnl": pnl_delta})
+                           "action": "sell", "price": opp.price, "volume": vol, "pnl": pnl_delta})
 
     def _run_immediate(self) -> BacktestResult:
         """Fill model: orders fill immediately if competitive/match with the book."""
@@ -379,11 +384,12 @@ class BacktestEngine:
         return self._build_result(equity_curve, trades, realized_events)
 
     def _run_queue(self) -> BacktestResult:
-        """Fill model: orders REST at their emitted price and fill only when the
-        market moves through them AND the queue ahead of them (same price or better)
-        has been consumed. Queue position is tracked per order via order-book deltas
-        between snapshots (see fills.QueuePosition). Strictly more conservative than
-        `resting`, which ignores queue position. Dedupes by (type, region, action)."""
+        """Fill model: orders REST at their emitted price, only start filling once
+        the queue ahead of them (same price or better) is consumed, and then fill
+        *proportionally* to the opposite-side market depth at their price — partial
+        fills carry over across steps (see fills.QueuePosition). More conservative
+        and more realistic than `resting`, which ignores queue position and fills
+        the whole size at once. Dedupes by (type, region, action)."""
         pending: dict[tuple[int, int, str], tuple] = {}  # key -> (opp, QueuePosition)
         equity_curve: list = []
         trades: list = []
@@ -406,17 +412,21 @@ class BacktestEngine:
                 book = snap.get_book(opp.type_id) if snap else None
                 if book is None:
                     continue
-                pending[key] = (opp, QueuePosition.place(book, opp.action == "buy", opp.price))
+                pending[key] = (opp, QueuePosition.place(book, opp.action == "buy",
+                                                          opp.price, opp.volume))
 
-            # 2. check whether resting orders got hit (market crossed + queue consumed)
+            # 2. fill resting orders (queue clear + proportional to opposite-side depth)
             for key, (opp, qp) in list(pending.items()):
                 snap = step.snapshots.get(opp.region_id)
                 book = snap.get_book(opp.type_id) if snap else None
                 if book is None:
                     continue
-                if qp.update(book):
-                    self._apply_fill(opp, step.timestamp, trades, realized_events)
-                    del pending[key]
+                fill_qty = qp.update(book)
+                if fill_qty > 0:
+                    self._apply_fill(opp, step.timestamp, trades, realized_events,
+                                     volume=fill_qty)
+                    if qp.remaining <= 0:
+                        del pending[key]
 
             equity = self.portfolio.cash + self._mark_to_market(step.snapshots)
             equity_curve.append((step.timestamp, equity))
