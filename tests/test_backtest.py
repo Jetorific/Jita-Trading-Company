@@ -165,6 +165,62 @@ class TestQueueFillModel(unittest.TestCase):
         self.assertLessEqual(vol_queue, vol_rest)
 
 
+class TestOrderExpiry(unittest.TestCase):
+    """Resting orders expire after order_duration_days, freeing their dedup slot."""
+
+    DAY = 86400
+
+    def setUp(self):
+        self.cfg = Config()
+        self.strat = low_threshold_strategy()
+
+    def _source(self, end_day):
+        # step 0: buy@100 rests. step 1 (end_day): market moves up, strategy wants to
+        # re-quote buy@105. step 2: market drops so a buy@105 would fill.
+        book0 = make_book(34, 10000002, bids=[(100, 500)], asks=[(110, 500)])
+        book1 = make_book(34, 10000002, bids=[(105, 500)], asks=[(115, 500)])
+        book2 = make_book(34, 10000002, bids=[(100, 500)], asks=[(104, 500)])
+        return FixedSource([
+            (0.0, {10000002: snap(10000002, {34: book0})}),
+            (end_day * self.DAY, {10000002: snap(10000002, {34: book1})}),
+            ((end_day + 1) * self.DAY, {10000002: snap(10000002, {34: book2})}),
+        ])
+
+    def test_expired_order_frees_slot_for_requote(self):
+        # 91 days > 90-day duration: the step-0 buy@100 expires, so the strategy
+        # re-quotes buy@105 at step 1, which fills at step 2 (ask 104 <= 105).
+        r = run_backtest(self.strat, self._source(end_day=91), self.cfg,
+                         fill_model="resting")
+        buys = [t for t in r.trades if t["action"] == "buy"]
+        self.assertEqual(len(buys), 1)
+        self.assertEqual(buys[0]["price"], 105)
+
+    def test_disabled_expiry_keeps_stale_order_blocking_requote(self):
+        # With expiry off, the step-0 buy@100 stays pending forever, blocking the
+        # buy@105 re-quote; it never fills (ask 104 > 100).
+        r = run_backtest(self.strat, self._source(end_day=91), self.cfg,
+                         fill_model="resting", order_duration_days=None)
+        buys = [t for t in r.trades if t["action"] == "buy"]
+        self.assertEqual(len(buys), 0)
+
+    def test_order_does_not_expire_before_duration(self):
+        # 45 days < 90-day duration: the step-0 buy@100 is still pending, so the
+        # buy@105 re-quote is blocked and nothing fills (no premature expiry).
+        r = run_backtest(self.strat, self._source(end_day=45), self.cfg,
+                         fill_model="resting")
+        buys = [t for t in r.trades if t["action"] == "buy"]
+        self.assertEqual(len(buys), 0)
+
+    def test_expiry_applies_to_queue_model_too(self):
+        # Same scenario under the queue fill model: the expired buy@100 frees the
+        # slot, the re-quoted buy@105 fills at step 2.
+        r = run_backtest(self.strat, self._source(end_day=91), self.cfg,
+                         fill_model="queue")
+        buys = [t for t in r.trades if t["action"] == "buy"]
+        self.assertGreaterEqual(len(buys), 1)
+        self.assertEqual(buys[0]["price"], 105)
+
+
 class TestSyntheticSource(unittest.TestCase):
     def test_generates_requested_steps(self):
         source = SyntheticSource(type_ids=[34, 35], steps=10, seed=1)
@@ -301,7 +357,7 @@ class TestAutoBacktestWiring(unittest.TestCase):
         cfg.strategies = {"spread_capture": {"min_spread_pct": 0.0, "max_spread_pct": 10.0,
                                              "min_depth": 1}}
         args = mock.Mock(strategy="spread_capture", fill_model="resting",
-                         starting_cash=1_000_000_000)
+                         starting_cash=1_000_000_000, order_duration_days=90.0)
         buf = io.StringIO()
         with contextlib.redirect_stdout(buf):
             _run_auto_backtest(cfg, self.db, 10000002, args)
@@ -314,7 +370,7 @@ class TestAutoBacktestWiring(unittest.TestCase):
         from eve_mm.cli import _run_auto_backtest
         cfg = Config()
         args = mock.Mock(strategy="no_such_strategy", fill_model="resting",
-                         starting_cash=1_000_000_000)
+                         starting_cash=1_000_000_000, order_duration_days=90.0)
         buf = io.StringIO()
         with contextlib.redirect_stdout(buf):
             _run_auto_backtest(cfg, self.db, 10000002, args)

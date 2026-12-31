@@ -27,6 +27,8 @@ from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 from typing import Iterator
 
+from datetime import datetime, timezone
+
 from ..config import Config
 from ..esi.models import Order, OrderBook
 from ..market.book import MarketSnapshot, build_books
@@ -49,6 +51,23 @@ class BacktestStep:
     """One point in backtest time: a set of regional order-book snapshots."""
     timestamp: float | str
     snapshots: dict[int, MarketSnapshot]
+
+
+def _to_epoch(ts: float | str) -> float:
+    """Best-effort conversion of a BacktestStep timestamp to seconds since the epoch.
+
+    Sources differ: `RecordedSource` yields real Unix timestamps (float),
+    `HistorySource` yields 'YYYY-MM-DD' date strings, and `SyntheticSource`
+    yields small step indices. Order expiry is only meaningful for sources with
+    real-time timestamps; for synthetic step indices the computed age stays far
+    below any day-based threshold, so orders simply never expire there.
+    """
+    if isinstance(ts, str):
+        try:
+            return datetime.strptime(ts, "%Y-%m-%d").replace(tzinfo=timezone.utc).timestamp()
+        except ValueError:
+            return 0.0
+    return float(ts)
 
 
 class BacktestSource(ABC):
@@ -263,7 +282,8 @@ def _max_drawdown(equity_curve: list) -> tuple[float, float]:
 class BacktestEngine:
     def __init__(self, strategy: Strategy, source: BacktestSource, config: Config,
                  universe: Universe | None = None, fill_model: str = "competitive",
-                 initial_cash: float = 1_000_000_000, risk: RiskManager | None = None):
+                 initial_cash: float = 1_000_000_000, risk: RiskManager | None = None,
+                 order_duration_days: float | None = 90.0):
         if fill_model not in ("competitive", "match", "resting", "queue"):
             raise ValueError(f"unknown fill_model '{fill_model}' "
                              "(use competitive | match | resting | queue)")
@@ -274,6 +294,13 @@ class BacktestEngine:
         self.fill_model = fill_model
         self.initial_cash = initial_cash
         self.risk = risk or RiskManager(config)
+        # EVE market orders expire after a duration (default 90 days). Resting orders
+        # in the resting/queue fill models are dropped once older than this, freeing
+        # their (type, region, action) slot so the strategy can re-quote. None (or a
+        # non-positive value) disables expiry.
+        if order_duration_days is not None and order_duration_days <= 0:
+            order_duration_days = None
+        self.order_duration_days = order_duration_days
         self.portfolio = Portfolio(broker_fee=config.fees.broker_fee_pct,
                                    sales_tax=config.fees.sales_tax_pct, cash=initial_cash)
 
@@ -344,13 +371,22 @@ class BacktestEngine:
         """Fill model: orders REST on the book at their emitted price and fill only
         when the market moves through them (buy fills when best_ask <= price; sell
         fills when best_bid >= price). Orders are not repriced once resting, so this
-        is the realistic 'passive market maker' bound. Dedupes by (type, region, action)."""
-        pending: dict[tuple[int, int, str], object] = {}
+        is the realistic 'passive market maker' bound. Dedupes by (type, region, action).
+        Resting orders expire after `order_duration_days` (EVE market orders have a
+        limited duration), freeing their slot for re-quoting."""
+        pending: dict[tuple[int, int, str], tuple] = {}  # key -> (opp, emission_epoch)
         equity_curve: list = []
         trades: list = []
         realized_events: list = []
 
         for step in self.source.steps():
+            now_epoch = _to_epoch(step.timestamp)
+            # 0. expire stale orders (they no longer occupy their dedup slot)
+            if self.order_duration_days is not None:
+                max_age = self.order_duration_days * 86400
+                for key, (_opp, emission_epoch) in list(pending.items()):
+                    if now_epoch - emission_epoch > max_age:
+                        del pending[key]
             ctx = StrategyContext(config=self.cfg, universe=self.universe,
                                   snapshots=step.snapshots, params=self.strategy.params)
             opps = self.strategy.scan(ctx)
@@ -362,10 +398,10 @@ class BacktestEngine:
                     continue
                 decision = self.risk.check(opp, self.portfolio, live=False)
                 if decision.approved:
-                    pending[key] = opp
+                    pending[key] = (opp, now_epoch)
 
             # 2. check whether resting orders got hit by the market
-            for key, opp in list(pending.items()):
+            for key, (opp, _emission) in list(pending.items()):
                 snap = step.snapshots.get(opp.region_id)
                 book = snap.get_book(opp.type_id) if snap else None
                 if book is None:
@@ -389,13 +425,21 @@ class BacktestEngine:
         *proportionally* to the opposite-side market depth at their price — partial
         fills carry over across steps (see fills.QueuePosition). More conservative
         and more realistic than `resting`, which ignores queue position and fills
-        the whole size at once. Dedupes by (type, region, action)."""
-        pending: dict[tuple[int, int, str], tuple] = {}  # key -> (opp, QueuePosition)
+        the whole size at once. Dedupes by (type, region, action). Resting orders
+        expire after `order_duration_days`, freeing their slot for re-quoting."""
+        pending: dict[tuple[int, int, str], tuple] = {}  # key -> (opp, QueuePosition, emission_epoch)
         equity_curve: list = []
         trades: list = []
         realized_events: list = []
 
         for step in self.source.steps():
+            now_epoch = _to_epoch(step.timestamp)
+            # 0. expire stale orders (they no longer occupy their dedup slot)
+            if self.order_duration_days is not None:
+                max_age = self.order_duration_days * 86400
+                for key, (_opp, _qp, emission_epoch) in list(pending.items()):
+                    if now_epoch - emission_epoch > max_age:
+                        del pending[key]
             ctx = StrategyContext(config=self.cfg, universe=self.universe,
                                   snapshots=step.snapshots, params=self.strategy.params)
             opps = self.strategy.scan(ctx)
@@ -413,10 +457,10 @@ class BacktestEngine:
                 if book is None:
                     continue
                 pending[key] = (opp, QueuePosition.place(book, opp.action == "buy",
-                                                          opp.price, opp.volume))
+                                                          opp.price, opp.volume), now_epoch)
 
             # 2. fill resting orders (queue clear + proportional to opposite-side depth)
-            for key, (opp, qp) in list(pending.items()):
+            for key, (opp, qp, _emission) in list(pending.items()):
                 snap = step.snapshots.get(opp.region_id)
                 book = snap.get_book(opp.type_id) if snap else None
                 if book is None:
@@ -464,8 +508,10 @@ class BacktestEngine:
 
 
 def run_backtest(strategy: Strategy, source: BacktestSource, config: Config,
-                 fill_model: str = "competitive", initial_cash: float = 1_000_000_000) -> BacktestResult:
+                 fill_model: str = "competitive", initial_cash: float = 1_000_000_000,
+                 order_duration_days: float | None = 90.0) -> BacktestResult:
     """Convenience wrapper used by the CLI/GUI."""
     engine = BacktestEngine(strategy, source, config, fill_model=fill_model,
-                            initial_cash=initial_cash)
+                            initial_cash=initial_cash,
+                            order_duration_days=order_duration_days)
     return engine.run()

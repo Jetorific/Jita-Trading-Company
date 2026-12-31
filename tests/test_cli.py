@@ -33,6 +33,13 @@ class TestCliParser(unittest.TestCase):
             build_parser().parse_args(
                 ["backtest", "--strategy", "x", "--fill-model", "bogus"])
 
+    def test_backtest_order_duration_days_default_and_override(self):
+        args = build_parser().parse_args(["backtest", "--strategy", "spread_capture"])
+        self.assertEqual(args.order_duration_days, 90.0)
+        args = build_parser().parse_args(
+            ["backtest", "--strategy", "spread_capture", "--order-duration-days", "30"])
+        self.assertEqual(args.order_duration_days, 30.0)
+
 
 class TestCmdWeb(unittest.TestCase):
     def test_cmd_web_delegates_to_run_web(self):

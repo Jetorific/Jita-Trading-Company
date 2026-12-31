@@ -176,7 +176,8 @@ def cmd_backtest(args) -> int:
     print(f"Backtesting '{args.strategy}' on {args.source} data "
           f"(fill_model={args.fill_model})...\n")
     result = run_backtest(strat, source, cfg, fill_model=args.fill_model,
-                          initial_cash=args.starting_cash)
+                          initial_cash=args.starting_cash,
+                          order_duration_days=args.order_duration_days)
     print(result.summary())
     return 0
 
@@ -191,7 +192,8 @@ def _run_auto_backtest(cfg, db, region_id: int, args) -> None:
         return
     source = RecordedSource(db, region_id)
     result = run_backtest(strat, source, cfg, fill_model=args.fill_model,
-                          initial_cash=args.starting_cash)
+                          initial_cash=args.starting_cash,
+                          order_duration_days=args.order_duration_days)
     print(f"\n--- auto-backtest: {args.strategy} on recorded data (region {region_id}, "
           f"{db.recording_count(region_id)} snapshots) ---")
     print(result.summary())
@@ -289,6 +291,9 @@ def build_parser() -> argparse.ArgumentParser:
                     help="limit how many recorded snapshots to replay (recorded source)")
     bt.add_argument("--fill-model", choices=["competitive", "match", "resting", "queue"], default="resting",
                     help="fill simulation model (default: resting = realistic; queue adds queue-position)")
+    bt.add_argument("--order-duration-days", type=float, default=90.0,
+                    help="resting orders expire after this many days (EVE market orders have a "
+                         "limited duration; default 90). Pass 0 or a negative value to disable expiry.")
     bt.add_argument("--starting-cash", type=float, default=1_000_000_000)
     bt.add_argument("--refresh", action="store_true", help="re-fetch history, ignore cache")
 
@@ -309,6 +314,9 @@ def build_parser() -> argparse.ArgumentParser:
                      help="run the auto-backtest every N recordings (default: every one)")
     rec.add_argument("--fill-model", choices=["competitive", "match", "resting", "queue"], default="resting",
                      help="fill model for the auto-backtest (default: resting)")
+    rec.add_argument("--order-duration-days", type=float, default=90.0,
+                     help="resting orders expire after this many days in the auto-backtest "
+                          "(default 90). Pass 0 or a negative value to disable expiry.")
     rec.add_argument("--starting-cash", type=float, default=1_000_000_000)
 
     sub.add_parser("gui", help="launch desktop dashboard")
