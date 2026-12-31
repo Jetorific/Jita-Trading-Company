@@ -3,8 +3,8 @@ import eve_oauth
 import json
 
 class ESIHelper:
-    REGION_INFORMATION_FILE = "src/data/universe/region_information.json"
-    REGION_LIST_FILE = "src/data/universe/region_list.json"
+    REGION_INFORMATION_FILE = "legacy/data/universe/region_information.json"
+    REGION_LIST_FILE = "legacy/data/universe/region_list.json"
 
     def __init__(self, vars):
         self.vars = vars

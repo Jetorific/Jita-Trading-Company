@@ -1,6 +1,6 @@
 import csv
 
-with open("~/Jita-Trading-Company/src/data/eve_item_type_ID.txt","r") as f:
+with open("~/Jita-Trading-Company/legacy/data/eve_item_type_ID.txt","r") as f:
     result = f.readlines()
 
 list_of_lines = []

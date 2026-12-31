@@ -17,13 +17,13 @@ market_data = esi.get_market_prices()
 
 initial_market_data_index = 0
 
-with open("src/data/complete_typeid_list.csv","r") as file:
+with open("legacy/data/complete_typeid_list.csv","r") as file:
     itemlist = list(csv.reader(file))
 itemlist.pop(0)
 
 useful_info = ["type_id","name","volume","packaged_volume","mass","market_group_id","icon_id","group_id","capacity"]
 
-with open("src/data/complete_item_info_list.csv","w") as file:
+with open("legacy/data/complete_item_info_list.csv","w") as file:
     writer = csv.writer(file)
     writer.writerow(useful_info)
     useful_info.pop(0)
