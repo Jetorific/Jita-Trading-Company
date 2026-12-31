@@ -13,7 +13,7 @@ def save_json_file(data: dict, path: str):
     with open(path, "w") as f:
         json.dump(data, f, indent=2)
 
-MARKET_PRICES_FILE = "src/data/market_data.json"
+MARKET_PRICES_FILE = "legacy/data/market_data.json"
 
 # Saves market prices to a file
 def save_market_prices(esi: ESIHelper):
@@ -32,7 +32,7 @@ market_data = esi.get_market_prices()
 
 item_database_list = []
 
-with open("src/data/eve_type_id.csv", encoding="utf-8") as item_id_csv:
+with open("legacy/data/eve_type_id.csv", encoding="utf-8") as item_id_csv:
     item_database = csv.reader(item_id_csv, delimiter = ",")
     for row in item_database:
         item_database_list.append(row)
