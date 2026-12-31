@@ -81,7 +81,10 @@ python -m eve_mm.cli backtest --strategy spread_capture --source synthetic --ste
   `history` (real ESI daily bars — approximate), or `recorded` (real order books you
   captured with `cli record` — the most realistic path).
 - **Fill models:** `competitive` (optimistic), `match` (conservative), `resting`
-  (realistic default — orders fill only when the market moves through them).
+  (realistic passive bound — orders fill only when the market moves through them), or
+  `queue` (resting **plus queue position**: an order fills only when the market crosses
+  its price *and* the volume queued ahead of it has been consumed — the most
+  conservative model).
 - **Metrics reported:** total P&L, win rate, max drawdown, profit factor, equity curve
   (plotted in the dashboards' Backtest tab).
 

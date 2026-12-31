@@ -236,8 +236,8 @@ python -m eve_mm.cli web             # web dashboard (browser; default 127.0.0.1
       headless-testable parts covered by the test suite; needs a display + python3-tk to run
 - [x] SQLite snapshot cache + trade history + recorded-snapshot store (`storage/db.py`)
 - [x] test suite (126 tests, `python3 run_tests.py`, stdlib unittest)
-- [x] backtest harness (`engine/backtest.py`): pluggable data sources + 3 fill models
-      (competitive / match / resting) + performance metrics; CLI `backtest` command
+- [x] backtest harness (`engine/backtest.py`): pluggable data sources + fill models
+      (competitive / match / resting / queue) + performance metrics; CLI `backtest` command
 - [x] daily price history fetch + SQLite cache (`market/history.py`, `storage/db.py`)
 - [x] snapshot recorder (`cli record`) + `RecordedSource` replay — the realistic data path
 - [x] recorder ↔ backtest wiring: `record --auto-backtest --strategy X [--backtest-every N]`
@@ -248,8 +248,12 @@ python -m eve_mm.cli web             # web dashboard (browser; default 127.0.0.1
 - [x] web dashboard (`web/`): stdlib HTTP server + job manager + single-file
       frontend (Status/Scan/Paper/Backtest/Control/Audit); `cli web --host --port`;
       engine is UI-agnostic via runner.py
-- [ ] realistic fill simulation beyond v1: the "resting" model is a good passive
-      bound, but a full inventory-aware / queue-position simulation is future work
+- [x] queue-position fill model (`engine/fills.py` `QueuePosition` + backtest
+      `--fill-model queue`): an order rests at its emitted price and fills only when
+      the market crosses it AND the volume queued ahead (same price or better) has been
+      consumed (tracked via order-book deltas). Strictly more conservative than `resting`.
+- [ ] inventory-aware fill simulation: model how the bot's own resting orders impact
+      the book and fill proportionally (full trade-flow / queue simulation is future work)
 
 Keep this section updated as work lands.
 
@@ -274,6 +278,10 @@ strategy tweaks.
   touch orders rarely fill → often 0 trades).
 - `resting` (default) — orders rest at their emitted price and fill only when the market
   moves through them. Realistic passive-market-maker bound; shows inventory drawdown.
+- `queue` — `resting` **plus queue position**: an order fills only when the market crosses
+  its price *and* the volume queued ahead of it (same price or better) has been consumed
+  (tracked via order-book deltas between snapshots). The most conservative model; see
+  `engine/fills.py` `QueuePosition` for the documented approximations.
 
 **Known limitation:** the resting model's realized win rate is structurally biased high
 (a sell only fills when the market rises to it). Inventory risk shows up in the equity
