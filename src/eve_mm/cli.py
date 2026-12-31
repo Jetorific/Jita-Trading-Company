@@ -8,6 +8,7 @@ Usage:
     python -m eve_mm.cli backtest [options]   # backtest a strategy on synthetic/history/recorded data
     python -m eve_mm.cli record [options]     # record order-book snapshots for realistic backtests
     python -m eve_mm.cli gui                  # launch desktop dashboard
+    python -m eve_mm.cli web [options]        # launch web dashboard (browser UI)
 
 Market data is public (no auth needed for scan/paper). Auth is only required for
 live order placement, wallet, and assets.
@@ -134,6 +135,11 @@ def cmd_gui(args) -> int:
         print(f"Import error: {e}")
         return 1
     return run_gui(args.config)
+
+
+def cmd_web(args) -> int:
+    from .web.server import run_web
+    return run_web(config_path=args.config, host=args.host, port=args.port)
 
 
 def _parse_type_ids(s: str | None) -> list[int] | None:
@@ -306,6 +312,11 @@ def build_parser() -> argparse.ArgumentParser:
     rec.add_argument("--starting-cash", type=float, default=1_000_000_000)
 
     sub.add_parser("gui", help="launch desktop dashboard")
+
+    web = sub.add_parser("web", help="launch web dashboard (browser UI)")
+    web.add_argument("--host", default="127.0.0.1",
+                     help="bind address (default: 127.0.0.1, local only)")
+    web.add_argument("--port", type=int, default=8777, help="port (default: 8777)")
     return p
 
 
@@ -322,6 +333,7 @@ def main(argv=None) -> int:
         "backtest": cmd_backtest,
         "record": cmd_record,
         "gui": cmd_gui,
+        "web": cmd_web,
     }
     try:
         return handlers[args.command](args)

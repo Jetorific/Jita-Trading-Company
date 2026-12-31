@@ -111,6 +111,29 @@ class TestServerIntegration(unittest.TestCase):
             self._post("/api/backtest", {"source": "synthetic"})
         self.assertEqual(ctx.exception.code, 500)
 
+    def test_index_html_is_served(self):
+        # GET / serves the single-file dashboard frontend.
+        url = f"http://127.0.0.1:{self.port}/"
+        with urllib.request.urlopen(url, timeout=5) as r:
+            self.assertEqual(r.status, 200)
+            self.assertIn("text/html", r.headers.get("Content-Type", ""))
+            body = r.read().decode("utf-8")
+        self.assertIn("Jita Trading Company", body)
+        self.assertIn("/api/status", body)  # the frontend must wire up the API
+
+    def test_index_html_alias(self):
+        url = f"http://127.0.0.1:{self.port}/index.html"
+        with urllib.request.urlopen(url, timeout=5) as r:
+            self.assertEqual(r.status, 200)
+
+    def test_audit_lines_param(self):
+        # Write a couple of audit entries, then check ?lines= filtering.
+        with open(self.app.audit_path, "w") as f:
+            f.write('{"decision": "approved"}\n{"decision": "rejected"}\n')
+        _status, data = self._get("/api/audit?lines=1")
+        self.assertEqual(len(data["entries"]), 1)
+        self.assertEqual(data["entries"][0]["decision"], "rejected")
+
 
 if __name__ == "__main__":
     unittest.main()

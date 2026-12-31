@@ -1,0 +1,440 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Jita Trading Company — Dashboard</title>
+<style>
+  :root {
+    --bg: #0e1117; --panel: #161b22; --border: #30363d;
+    --text: #c9d1d9; --muted: #8b949e; --accent: #58a6ff;
+    --green: #3fb950; --red: #f85149; --yellow: #d29922;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text);
+         font: 14px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  header { display: flex; align-items: center; gap: 12px;
+           padding: 10px 16px; background: var(--panel); border-bottom: 1px solid var(--border); }
+  header h1 { font-size: 16px; margin: 0; }
+  .badge { padding: 2px 10px; border-radius: 12px; font-size: 12px; font-weight: 600; }
+  .badge.paper { background: #1c3a2a; color: var(--green); }
+  .badge.live  { background: #3a1c1e; color: var(--red); }
+  nav { display: flex; gap: 4px; padding: 8px 16px 0; }
+  nav button { background: none; border: none; border-bottom: 2px solid transparent;
+               color: var(--muted); padding: 8px 14px; cursor: pointer; font-size: 14px; }
+  nav button.active { color: var(--text); border-bottom-color: var(--accent); }
+  main { padding: 16px; max-width: 1200px; margin: 0 auto; }
+  .tab { display: none; } .tab.active { display: block; }
+  .panel { background: var(--panel); border: 1px solid var(--border);
+           border-radius: 8px; padding: 16px; margin-bottom: 16px; }
+  .panel h2 { margin: 0 0 12px; font-size: 15px; }
+  label { display: block; margin: 8px 0 4px; color: var(--muted); font-size: 13px; }
+  input, select { background: var(--bg); color: var(--text); border: 1px solid var(--border);
+                  border-radius: 6px; padding: 6px 10px; font-size: 14px; width: 100%; }
+  .row { display: flex; gap: 12px; flex-wrap: wrap; } .row > * { flex: 1; min-width: 160px; }
+  button.primary { background: #1f6feb; color: #fff; border: none; border-radius: 6px;
+                   padding: 8px 18px; font-size: 14px; cursor: pointer; margin-top: 12px; }
+  button.primary:disabled { opacity: .5; cursor: default; }
+  button.danger { background: #b62324; }
+  table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  th, td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--border); }
+  th { color: var(--muted); font-weight: 600; }
+  .num { text-align: right; font-variant-numeric: tabular-nums; }
+  .pos { color: var(--green); } .neg { color: var(--red); }
+  .muted { color: var(--muted); }
+  .status-line { margin-top: 10px; font-size: 13px; color: var(--muted); min-height: 18px; }
+  .kv { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 10px; }
+  .kv .item { background: var(--bg); border: 1px solid var(--border); border-radius: 6px; padding: 10px; }
+  .kv .item .k { color: var(--muted); font-size: 12px; }
+  .kv .item .v { font-size: 18px; font-weight: 600; margin-top: 2px; }
+  #equity-canvas { width: 100%; height: 220px; background: var(--bg);
+                   border: 1px solid var(--border); border-radius: 6px; }
+  pre.audit { background: var(--bg); border: 1px solid var(--border); border-radius: 6px;
+              padding: 10px; overflow-x: auto; font-size: 12px; max-height: 480px; overflow-y: auto; }
+  .err { color: var(--red); }
+</style>
+</head>
+<body>
+<header>
+  <h1>Jita Trading Company</h1>
+  <span id="mode-badge" class="badge paper">PAPER</span>
+  <span id="kill-badge" class="badge" style="display:none; background:#3a2c1c; color:var(--yellow)">KILL SWITCH ON</span>
+  <span style="flex:1"></span>
+  <span id="conn" class="muted">connecting…</span>
+</header>
+
+<nav>
+  <button data-tab="status" class="active">Status</button>
+  <button data-tab="scan">Scan</button>
+  <button data-tab="paper">Paper</button>
+  <button data-tab="backtest">Backtest</button>
+  <button data-tab="control">Control</button>
+  <button data-tab="audit">Audit</button>
+</nav>
+
+<main>
+  <!-- STATUS -->
+  <section id="tab-status" class="tab active">
+    <div class="panel">
+      <h2>Overview</h2>
+      <div class="kv" id="status-kv"></div>
+    </div>
+    <div class="panel">
+      <h2>Recent jobs</h2>
+      <table><thead><tr><th>ID</th><th>Kind</th><th>Status</th><th>Created</th><th>Detail</th></tr></thead>
+      <tbody id="jobs-body"></tbody></table>
+    </div>
+  </section>
+
+  <!-- SCAN -->
+  <section id="tab-scan" class="tab">
+    <div class="panel">
+      <h2>Run a scan</h2>
+      <div class="row">
+        <div><label>Regions (comma-separated ids)</label><input id="scan-regions" placeholder="e.g. 10000002"></div>
+        <div><label>Strategies (comma-separated, blank = all)</label><input id="scan-strategies" placeholder="spread_capture,regional_arb"></div>
+        <div><label>Cache freshness (minutes)</label><input id="scan-cache" type="number" value="10" step="1"></div>
+      </div>
+      <label><input type="checkbox" id="scan-refresh" style="width:auto"> Force re-fetch from ESI (ignore cache)</label>
+      <button class="primary" id="scan-run">Scan</button>
+      <div class="status-line" id="scan-status"></div>
+    </div>
+    <div class="panel">
+      <h2>Opportunities</h2>
+      <table><thead><tr>
+        <th>Strategy</th><th>Item</th><th>Region</th><th>Action</th>
+        <th class="num">Price</th><th class="num">Volume</th>
+        <th class="num">Margin %</th><th class="num">Est. profit</th><th>Rationale</th>
+      </tr></thead><tbody id="scan-body"></tbody></table>
+    </div>
+  </section>
+
+  <!-- PAPER -->
+  <section id="tab-paper" class="tab">
+    <div class="panel">
+      <h2>Run paper trading</h2>
+      <div class="row">
+        <div><label>Regions</label><input id="paper-regions" placeholder="default: config"></div>
+        <div><label>Strategies</label><input id="paper-strategies" placeholder="blank = all"></div>
+        <div><label>Starting cash (ISK)</label><input id="paper-cash" type="number" value="1000000000"></div>
+        <div><label>Fill model</label>
+          <select id="paper-fill">
+            <option value="competitive">competitive (optimistic)</option>
+            <option value="match">match (conservative)</option>
+          </select></div>
+      </div>
+      <button class="primary" id="paper-run">Paper trade</button>
+      <div class="status-line" id="paper-status"></div>
+    </div>
+    <div class="panel">
+      <h2>Portfolio</h2>
+      <div class="kv" id="portfolio-kv"></div>
+      <table style="margin-top:12px"><thead><tr>
+        <th>Item</th><th class="num">Volume</th><th class="num">Avg cost</th>
+      </tr></thead><tbody id="positions-body"></tbody></table>
+    </div>
+  </section>
+
+  <!-- BACKTEST -->
+  <section id="tab-backtest" class="tab">
+    <div class="panel">
+      <h2>Backtest a strategy</h2>
+      <div class="row">
+        <div><label>Strategy</label><select id="bt-strategy"></select></div>
+        <div><label>Data source</label>
+          <select id="bt-source">
+            <option value="synthetic">synthetic</option>
+            <option value="recorded">recorded (real books)</option>
+            <option value="history">history (ESI daily bars)</option>
+          </select></div>
+        <div><label>Region</label><input id="bt-region" placeholder="default: first config region"></div>
+        <div><label>Type ids (comma-separated)</label><input id="bt-types" placeholder="default: 7 basic minerals"></div>
+      </div>
+      <div class="row">
+        <div><label>Fill model</label>
+          <select id="bt-fill">
+            <option value="resting">resting (realistic)</option>
+            <option value="competitive">competitive</option>
+            <option value="match">match</option>
+          </select></div>
+        <div><label>Steps (synthetic)</label><input id="bt-steps" type="number" value="200"></div>
+        <div><label>Seed (synthetic)</label><input id="bt-seed" type="number" placeholder="blank = random"></div>
+        <div><label>Starting cash</label><input id="bt-cash" type="number" value="1000000000"></div>
+      </div>
+      <button class="primary" id="bt-run">Run backtest</button>
+      <div class="status-line" id="bt-status"></div>
+    </div>
+    <div class="panel" id="bt-results" style="display:none">
+      <h2>Results</h2>
+      <div class="kv" id="bt-kv"></div>
+      <canvas id="equity-canvas" style="margin-top:12px"></canvas>
+      <table style="margin-top:12px"><thead><tr>
+        <th>#</th><th>Action</th><th>Item</th><th class="num">Price</th><th class="num">Volume</th><th class="num">P&L</th>
+      </tr></thead><tbody id="bt-trades"></tbody></table>
+    </div>
+  </section>
+
+  <!-- CONTROL -->
+  <section id="tab-control" class="tab">
+    <div class="panel">
+      <h2>Kill switch</h2>
+      <p class="muted">Blocks all live order placement for this session and persists to config.
+         Paper trading is unaffected. Live trading additionally requires
+         <code>live_trading.enabled = true</code> in config.</p>
+      <button class="primary danger" id="kill-toggle">Toggle kill switch</button>
+      <div class="status-line" id="kill-status"></div>
+    </div>
+    <div class="panel">
+      <h2>Strategy parameters</h2>
+      <p class="muted">Tune strategies in <code>config/config.json</code> under each strategy's
+         <code>params</code> block, then restart the dashboard. Schemas below are read-only here.</p>
+      <div id="param-schemas"></div>
+    </div>
+  </section>
+
+  <!-- AUDIT -->
+  <section id="tab-audit" class="tab">
+    <div class="panel">
+      <h2>Audit log <span class="muted" id="audit-count"></span></h2>
+      <div class="row">
+        <div><label>Lines to show</label><input id="audit-lines" type="number" value="100"></div>
+      </div>
+      <button class="primary" id="audit-refresh">Refresh</button>
+      <pre class="audit" id="audit-pre" style="margin-top:12px"></pre>
+    </div>
+  </section>
+</main>
+
+<script>
+"use strict";
+const $ = (id) => document.getElementById(id);
+const fmtISK = (n) => n == null ? "—" : Number(n).toLocaleString(undefined, {maximumFractionDigits: 0});
+const fmtPct = (n) => n == null ? "—" : (Number(n) * 100).toFixed(2) + "%";
+
+async function api(path, opts) {
+  const r = await fetch(path, opts);
+  const data = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(data.error || ("HTTP " + r.status));
+  return data;
+}
+const post = (path, body) => api(path, {
+  method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)});
+
+// --- tabs -------------------------------------------------------------------
+document.querySelectorAll("nav button").forEach(btn => {
+  btn.addEventListener("click", () => {
+    document.querySelectorAll("nav button").forEach(b => b.classList.remove("active"));
+    document.querySelectorAll(".tab").forEach(t => t.classList.remove("active"));
+    btn.classList.add("active");
+    $("tab-" + btn.dataset.tab).classList.add("active");
+    if (btn.dataset.tab === "audit") refreshAudit();
+    if (btn.dataset.tab === "status") { refreshStatus(); refreshJobs(); }
+  });
+});
+
+// --- job polling -----------------------------------------------------------
+async function pollJob(jobId, onDone, statusEl) {
+  statusEl.textContent = "job " + jobId + " running…";
+  for (let i = 0; i < 600; i++) {           // up to ~5 min at 500ms
+    const job = await api("/api/jobs/" + jobId);
+    if (job.status === "done") { statusEl.textContent = ""; onDone(job.result); return; }
+    if (job.status === "error") { statusEl.innerHTML = '<span class="err">job failed: ' + job.error + "</span>"; return; }
+    statusEl.textContent = "job " + jobId + " " + job.status + "…";
+    await new Promise(r => setTimeout(r, 500));
+  }
+  statusEl.innerHTML = '<span class="err">job timed out</span>';
+}
+
+// --- status ---------------------------------------------------------------
+async function refreshStatus() {
+  try {
+    const s = await api("/api/status");
+    $("conn").textContent = "connected";
+    const badge = $("mode-badge");
+    if (s.live_trading_allowed) { badge.textContent = "LIVE"; badge.className = "badge live"; }
+    else { badge.textContent = "PAPER"; badge.className = "badge paper"; }
+    $("kill-badge").style.display = s.kill_switch ? "" : "none";
+    const recs = Object.entries(s.recordings || {}).map(([r, n]) => `region ${r}: ${n}`).join("<br>") || "none";
+    $("status-kv").innerHTML = [
+      ["Regions", (s.regions || []).join(", ") || "—"],
+      ["Live trading allowed", s.live_trading_allowed ? "YES" : "no (paper)"],
+      ["Kill switch", s.kill_switch ? "ON" : "off"],
+      ["Broker fee", fmtPct(s.fees.broker_fee_pct)],
+      ["Sales tax", fmtPct(s.fees.sales_tax_pct)],
+      ["Max ISK / item", fmtISK(s.risk.max_isk_per_item)],
+      ["Max total exposure", fmtISK(s.risk.max_total_exposure)],
+      ["Max orders / type", s.risk.max_orders_per_type],
+      ["Recorded snapshots", recs],
+    ].map(([k, v]) => `<div class="item"><div class="k">${k}</div><div class="v">${v}</div></div>`).join("");
+  } catch (e) { $("conn").textContent = "disconnected: " + e.message; }
+}
+
+async function refreshJobs() {
+  try {
+    const { jobs } = await api("/api/jobs");
+    $("jobs-body").innerHTML = jobs.map(j =>
+      `<tr><td>${j.id}</td><td>${j.kind}</td><td>${j.status}</td>` +
+      `<td>${new Date(j.created_at * 1000).toLocaleTimeString()}</td>` +
+      `<td class="${j.status === "error" ? "err" : "muted"}">${j.error || ""}</td></tr>`).join("")
+      || '<tr><td colspan="5" class="muted">no jobs yet</td></tr>';
+  } catch (e) { /* ignore */ }
+}
+
+// --- scan -----------------------------------------------------------------
+$("scan-run").addEventListener("click", async () => {
+  const btn = $("scan-run"); btn.disabled = true;
+  try {
+    const body = {
+      regions: $("scan-regions").value.split(",").map(x => x.trim()).filter(Boolean).map(Number),
+      strategies: $("scan-strategies").value.split(",").map(x => x.trim()).filter(Boolean),
+      refresh: $("scan-refresh").checked,
+      cache_minutes: Number($("scan-cache").value) || 10,
+    };
+    const { job_id } = await post("/api/scan", body);
+    await pollJob(job_id, (result) => {
+      $("scan-body").innerHTML = (result.opportunities || []).map(o =>
+        `<tr><td>${o.strategy}</td><td>${o.type_name}</td><td>${o.region_id}</td>` +
+        `<td>${o.action}</td><td class="num">${fmtISK(o.price)}</td>` +
+        `<td class="num">${fmtISK(o.volume)}</td><td class="num">${fmtPct(o.est_margin_pct)}</td>` +
+        `<td class="num">${fmtISK(o.est_profit_isk)}</td><td class="muted">${o.rationale || ""}</td></tr>`).join("")
+        || '<tr><td colspan="9" class="muted">no opportunities found</td></tr>';
+    }, $("scan-status"));
+  } catch (e) { $("scan-status").innerHTML = '<span class="err">' + e.message + "</span>"; }
+  finally { btn.disabled = false; }
+});
+
+// --- paper ----------------------------------------------------------------
+$("paper-run").addEventListener("click", async () => {
+  const btn = $("paper-run"); btn.disabled = true;
+  try {
+    const body = {
+      regions: $("paper-regions").value.split(",").map(x => x.trim()).filter(Boolean).map(Number),
+      strategies: $("paper-strategies").value.split(",").map(x => x.trim()).filter(Boolean),
+      starting_cash: Number($("paper-cash").value) || 1e9,
+      fill_model: $("paper-fill").value,
+    };
+    const { job_id } = await post("/api/paper", body);
+    await pollJob(job_id, (result) => {
+      const p = result.portfolio || {};
+      $("portfolio-kv").innerHTML = [
+        ["Cash", fmtISK(p.cash)],
+        ["Portfolio value", fmtISK(p.total_value)],
+        ["P&L", fmtISK(p.pnl)],
+        ["Scanned", result.stats.scanned],
+        ["Approved", result.stats.approved],
+        ["Rejected", result.stats.rejected],
+        ["Filled", result.stats.filled],
+      ].map(([k, v]) => `<div class="item"><div class="k">${k}</div><div class="v">${v}</div></div>`).join("");
+      $("positions-body").innerHTML = Object.entries(p.positions || {}).map(([tid, pos]) =>
+        `<tr><td>${pos.name || ("#" + tid)}</td><td class="num">${fmtISK(pos.volume)}</td>` +
+        `<td class="num">${fmtISK(pos.avg_cost)}</td></tr>`).join("")
+        || '<tr><td colspan="3" class="muted">no open positions</td></tr>';
+    }, $("paper-status"));
+  } catch (e) { $("paper-status").innerHTML = '<span class="err">' + e.message + "</span>"; }
+  finally { btn.disabled = false; }
+});
+
+// --- backtest ---------------------------------------------------------------
+async function loadStrategies() {
+  try {
+    const s = await api("/api/strategies");
+    $("bt-strategy").innerHTML = Object.keys(s).map(n => `<option value="${n}">${n}</option>`).join("");
+    $("param-schemas").innerHTML = Object.entries(s).map(([name, info]) => {
+      const params = Object.entries(info.param_schema || {}).map(([p, spec]) =>
+        `<tr><td>${p}</td><td>${spec.type}</td><td class="num">${spec.default}</td>` +
+        `<td class="num">${spec.min ?? "—"}</td><td class="num">${spec.max ?? "—"}</td></tr>`).join("");
+      return `<div class="panel"><h2>${name}</h2><p class="muted">${info.description || ""}</p>` +
+        `<table><thead><tr><th>param</th><th>type</th><th class="num">default</th>` +
+        `<th class="num">min</th><th class="num">max</th></tr></thead><tbody>${params}</tbody></table></div>`;
+    }).join("");
+  } catch (e) { /* ignore */ }
+}
+
+function drawEquity(curve) {
+  const c = $("equity-canvas"), ctx = c.getContext("2d");
+  c.width = c.clientWidth * (window.devicePixelRatio || 1);
+  c.height = 220 * (window.devicePixelRatio || 1);
+  ctx.scale(window.devicePixelRatio || 1, window.devicePixelRatio || 1);
+  const W = c.clientWidth, H = 220, pad = 30;
+  ctx.clearRect(0, 0, W, H);
+  if (!curve || curve.length < 2) return;
+  const eqs = curve.map(p => p.equity);
+  const min = Math.min(...eqs), max = Math.max(...eqs), span = (max - min) || 1;
+  ctx.strokeStyle = "#3fb950"; ctx.lineWidth = 1.5; ctx.beginPath();
+  curve.forEach((p, i) => {
+    const x = pad + (i / (curve.length - 1)) * (W - 2 * pad);
+    const y = H - pad - ((p.equity - min) / span) * (H - 2 * pad);
+    i ? ctx.lineTo(x, y) : ctx.moveTo(x, y);
+  });
+  ctx.stroke();
+  ctx.fillStyle = "#8b949e"; ctx.font = "11px system-ui";
+  ctx.fillText(fmtISK(max), 4, 12); ctx.fillText(fmtISK(min), 4, H - 4);
+}
+
+$("bt-run").addEventListener("click", async () => {
+  const btn = $("bt-run"); btn.disabled = true;
+  try {
+    const body = {
+      strategy: $("bt-strategy").value,
+      source: $("bt-source").value,
+      fill_model: $("bt-fill").value,
+      steps: Number($("bt-steps").value) || 200,
+      starting_cash: Number($("bt-cash").value) || 1e9,
+    };
+    const region = $("bt-region").value.trim(); if (region) body.region = Number(region);
+    const types = $("bt-types").value.split(",").map(x => x.trim()).filter(Boolean).map(Number);
+    if (types.length) body.type_ids = types;
+    const seed = $("bt-seed").value.trim(); if (seed) body.seed = Number(seed);
+    const { job_id } = await post("/api/backtest", body);
+    await pollJob(job_id, (r) => {
+      $("bt-results").style.display = "";
+      $("bt-kv").innerHTML = [
+        ["Strategy", r.strategy_name],
+        ["Total P&L", fmtISK(r.total_pnl)],
+        ["Return", fmtPct(r.total_return_pct / 100)],
+        ["Final equity", fmtISK(r.final_equity)],
+        ["Trades", r.num_trades],
+        ["Round trips", r.num_round_trips],
+        ["Win rate", fmtPct(r.win_rate)],
+        ["Max drawdown", fmtISK(r.max_drawdown) + " (" + fmtPct(r.max_drawdown_pct / 100) + ")"],
+        ["Profit factor", r.profit_factor == null ? "—" : Number(r.profit_factor).toFixed(2)],
+      ].map(([k, v]) => `<div class="item"><div class="k">${k}</div><div class="v">${v}</div></div>`).join("");
+      drawEquity(r.equity_curve);
+      $("bt-trades").innerHTML = (r.trades || []).slice(0, 100).map((t, i) =>
+        `<tr><td>${i + 1}</td><td>${t.action || ""}</td><td>${t.type_name || ("#" + (t.type_id || ""))}</td>` +
+        `<td class="num">${fmtISK(t.price)}</td><td class="num">${fmtISK(t.volume)}</td>` +
+        `<td class="num ${ (t.pnl || 0) >= 0 ? "pos" : "neg"}">${fmtISK(t.pnl)}</td></tr>`).join("")
+        || '<tr><td colspan="6" class="muted">no trades</td></tr>';
+    }, $("bt-status"));
+  } catch (e) { $("bt-status").innerHTML = '<span class="err">' + e.message + "</span>"; }
+  finally { btn.disabled = false; }
+});
+
+// --- control ----------------------------------------------------------------
+$("kill-toggle").addEventListener("click", async () => {
+  try {
+    const cur = await api("/api/status");
+    const r = await post("/api/killswitch", { value: !cur.kill_switch });
+    $("kill-status").textContent = "kill switch is now " + (r.kill_switch ? "ON (live orders blocked)" : "OFF");
+    refreshStatus();
+  } catch (e) { $("kill-status").innerHTML = '<span class="err">' + e.message + "</span>"; }
+});
+
+// --- audit ------------------------------------------------------------------
+async function refreshAudit() {
+  try {
+    const n = Number($("audit-lines").value) || 100;
+    const { entries } = await api("/api/audit?lines=" + n);
+    $("audit-count").textContent = `(${entries.length} entries)`;
+    $("audit-pre").textContent = entries.map(e => JSON.stringify(e)).join("\n") || "(empty)";
+  } catch (e) { $("audit-pre").textContent = "error: " + e.message; }
+}
+$("audit-refresh").addEventListener("click", refreshAudit);
+
+// --- init -------------------------------------------------------------------
+refreshStatus(); refreshJobs(); loadStrategies();
+setInterval(refreshStatus, 15000);
+setInterval(refreshJobs, 10000);
+</script>
+</body>
+</html>
