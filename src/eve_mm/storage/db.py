@@ -82,8 +82,11 @@ CREATE INDEX IF NOT EXISTS idx_recorded_region_ts ON recorded_snapshots (region_
 
 
 class MarketDB:
-    def __init__(self, path: str = "data/market.db"):
-        self.conn = sqlite3.connect(path)
+    def __init__(self, path: str = "data/market.db", check_same_thread: bool = True):
+        # check_same_thread=False lets the web server share one connection across
+        # request threads + background job threads. SQLite serializes access to a
+        # single connection, and dashboard concurrency is low, so this is safe here.
+        self.conn = sqlite3.connect(path, check_same_thread=check_same_thread)
         self.conn.executescript(SCHEMA)
         self.conn.commit()
 

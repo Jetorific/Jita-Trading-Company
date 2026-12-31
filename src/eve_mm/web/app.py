@@ -84,7 +84,9 @@ class WebApp:
         self.config_path = config_path
         self.cfg = load_config(config_path)
         self.client = ESIClient(self.cfg.esi)
-        self.db = MarketDB(db_path)
+        # check_same_thread=False: the web server serves requests from many threads
+        # and runs jobs in the background, all sharing this one connection.
+        self.db = MarketDB(db_path, check_same_thread=False)
         self.universe = Universe(cache_path=universe_path)
         self.audit_path = audit_path
         self.jobs = JobManager()
@@ -114,9 +116,21 @@ class WebApp:
         for name, cls in available_strategies().items():
             out[name] = {
                 "description": cls.description,
-                "param_schema": cls.param_schema(),
+                "param_schema": self._jsonify_schema(cls.param_schema()),
                 "defaults": cls.default_params(),
             }
+        return out
+
+    @staticmethod
+    def _jsonify_schema(schema: dict) -> dict:
+        """param_schema stores Python type objects (float/int/...) for validation;
+        convert them to strings so the schema is JSON-serializable for the web API."""
+        out = {}
+        for param, spec in schema.items():
+            spec = dict(spec)
+            if isinstance(spec.get("type"), type):
+                spec["type"] = spec["type"].__name__
+            out[param] = spec
         return out
 
     # --- job endpoints (return a job id) ----------------------------------

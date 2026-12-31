@@ -96,6 +96,10 @@ class TestWebApp(unittest.TestCase):
             self.assertIn(name, s)
         self.assertIn("param_schema", s["spread_capture"])
         self.assertIn("description", s["spread_capture"])
+        # The whole payload must be JSON-serializable (type objects -> strings).
+        json.dumps(s)
+        # param types are serialized as strings, not Python type objects
+        self.assertEqual(s["spread_capture"]["param_schema"]["min_spread_pct"]["type"], "float")
 
     def test_set_killswitch_persists_to_config(self):
         r = self.app.set_killswitch(True)
