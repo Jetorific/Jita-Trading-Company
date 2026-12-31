@@ -82,9 +82,9 @@ python -m eve_mm.cli backtest --strategy spread_capture --source synthetic --ste
   captured with `cli record` — the most realistic path).
 - **Fill models:** `competitive` (optimistic), `match` (conservative), `resting`
   (realistic passive bound — orders fill only when the market moves through them), or
-  `queue` (resting **plus queue position**: an order fills only when the market crosses
-  its price *and* the volume queued ahead of it has been consumed — the most
-  conservative model).
+  `queue` (resting **plus queue position and proportional fills**: an order fills only
+  once the volume queued ahead of it is consumed, then fills incrementally capped by the
+  opposite-side book depth — the most conservative/realistic model).
 - **Metrics reported:** total P&L, win rate, max drawdown, profit factor, equity curve
   (plotted in the dashboards' Backtest tab).
 
