@@ -1,0 +1,51 @@
+{
+  "esi": {
+    "compatibility_date": "2026-07-21",
+    "user_agent": "JitaTradingCompany/0.1 (contact: you@example.com)",
+    "request_delay_ms": 1000
+  },
+  "auth": {
+    "client_id": "PASTE_YOUR_CLIENT_ID",
+    "client_secret": "PASTE_YOUR_CLIENT_SECRET",
+    "scopes": [
+      "esi-market.orders.read",
+      "esi-market.orders.write",
+      "esi-assets.read_assets",
+      "esi-wallet.read_wallet",
+      "esi-search.read_structures_search"
+    ],
+    "character_id": null
+  },
+  "regions": [
+    10000002
+  ],
+  "fees": {
+    "broker_fee_pct": 0.02,
+    "sales_tax_pct": 0.015
+  },
+  "risk": {
+    "max_isk_per_item": 100000000,
+    "max_total_exposure": 1000000000,
+    "max_orders_per_type": 5,
+    "min_buy_price": 0.01,
+    "max_sell_price": 1000000000,
+    "per_region_budget": {},
+    "kill_switch": false
+  },
+  "live_trading": {
+    "enabled": false
+  },
+  "strategies": {
+    "spread_capture": {
+      "min_spread_pct": 0.02,
+      "max_position_isk": 50000000
+    },
+    "regional_arb": {
+      "min_margin_pct": 0.05,
+      "haul_cost_per_m3": 0.0
+    },
+    "buy_order_fill": {
+      "min_margin_pct": 0.03
+    }
+  }
+}

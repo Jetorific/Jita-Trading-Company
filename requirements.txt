@@ -1,0 +1,6 @@
+# Core engine dependencies — intentionally minimal for portability.
+# The GUI uses tkinter, which is a SYSTEM package (not pip-installable):
+#   Debian/Ubuntu:  sudo apt install python3-tk
+#   Fedora:         sudo dnf install python3-tkinter
+#   Windows/macOS:  bundled with the python.org installer
+requests>=2.28
