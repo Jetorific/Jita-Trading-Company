@@ -263,8 +263,10 @@ python -m eve_mm.cli web             # web dashboard (browser; default 127.0.0.1
       order-book deltas (deltas conflate fills with cancellations).
 - [ ] inventory-aware repricing: let a strategy widen/narrow its quotes based on current
       position (a listed `spread_capture` improvement idea).
-- [ ] order duration / expiry: EVE market orders expire after N days; resting orders
-      currently live forever in the simulation.
+- [x] order duration / expiry: resting orders in the `resting`/`queue` fill models now
+      expire after `order_duration_days` (default 90 = EVE's standard; `--order-duration-days`,
+      pass 0/negative to disable). Expiry frees the order's (type, region, action) slot so
+      the strategy can re-quote instead of being blocked by a stale unfilled order.
 
 Keep this section updated as work lands.
 
@@ -299,6 +301,13 @@ strategy tweaks.
 **Known limitation:** the resting model's realized win rate is structurally biased high
 (a sell only fills when the market rises to it). Inventory risk shows up in the equity
 curve / drawdown instead. Don't trust the win-rate number alone; read P&L + drawdown.
+
+**Order expiry:** in the `resting`/`queue` models, resting orders expire after
+`--order-duration-days` (default 90, EVE's standard; pass 0/negative to disable). This
+frees the order's (type, region, action) slot so the strategy can re-quote rather than be
+blocked forever by a stale unfilled order. Expiry uses each source's timestamps (real
+seconds for `recorded`, parsed dates for `history`; synthetic step indices never reach a
+day-based threshold, so orders simply don't expire there).
 
 ```bash
 python -m eve_mm.cli backtest --strategy spread_capture --source synthetic --steps 200 --seed 42
