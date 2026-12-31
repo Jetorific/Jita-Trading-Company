@@ -15,42 +15,44 @@ how real market makers and quant firms operate.
 ## Quick start
 
 ```bash
-# 1. core needs only Python 3.10+ and requests
-#    (with uv: `uv sync` creates .venv and installs everything)
-pip install -r requirements.txt
-#    or: uv venv && uv pip install -r requirements.txt
+# 1. set up the environment with uv (recommended): creates .venv from
+#    pyproject.toml + uv.lock and installs the project + its one dependency
+uv sync
+#    ...or with plain pip (Python 3.10+):
+#    python3 -m venv .venv && . .venv/bin/activate && pip install -r requirements.txt
 
 # 2. create your config (then edit regions, fees, risk limits)
-python -m eve_mm.cli init-config
+uv run python -m eve_mm.cli init-config
 cp config/config.example.json config/config.json
 
 # 3. (optional, only for LIVE trading) one-time EVE SSO login
 #    register an app at https://developers.eveonline.com first — see agents.md §5
-python -m eve_mm.cli auth
+uv run python -m eve_mm.cli auth
 
 # 4. scan for opportunities (public market data, no auth needed)
-python -m eve_mm.cli scan --region 10000002
+uv run python -m eve_mm.cli scan --region 10000002
 
 # 5. paper-trade a strategy (simulated fills, zero real ISK)
-python -m eve_mm.cli paper --region 10000002 --strategy spread_capture
+uv run python -m eve_mm.cli paper --region 10000002 --strategy spread_capture
 
 # 6. backtest a strategy on synthetic or real historical data (P&L + drawdown)
-python -m eve_mm.cli backtest --strategy spread_capture --source synthetic --steps 200 --seed 42
-python -m eve_mm.cli backtest --strategy spread_capture --source history --region 10000002 --type-ids 34,35,36
+uv run python -m eve_mm.cli backtest --strategy spread_capture --source synthetic --steps 200 --seed 42
+uv run python -m eve_mm.cli backtest --strategy spread_capture --source history --region 10000002 --type-ids 34,35,36
 
 # 7. record real order books over time, then backtest against them (most realistic)
-python -m eve_mm.cli record --region 10000002 --loop --interval 600 --prune 200
-python -m eve_mm.cli backtest --strategy spread_capture --source recorded --region 10000002
+uv run python -m eve_mm.cli record --region 10000002 --loop --interval 600 --prune 200
+uv run python -m eve_mm.cli backtest --strategy spread_capture --source recorded --region 10000002
 
-# 8. desktop dashboard (Scan / Paper / Backtest / Control / Audit tabs)
-python -m eve_mm.cli gui
+# 8. web dashboard (Scan / Paper / Backtest / Control / Audit tabs, in your browser)
+uv run python -m eve_mm.cli web          # -> http://127.0.0.1:8777
 
-# 9. web dashboard (same tabs, in your browser; default http://127.0.0.1:8777)
-python -m eve_mm.cli web
+# 9. desktop dashboard (same tabs, tkinter; needs a display + python3-tk)
+uv run python -m eve_mm.cli gui
 ```
 
-Run everything from the repo root. If `eve_mm` isn't on your path, prefix with
-`PYTHONPATH=src` (e.g. `PYTHONPATH=src python -m eve_mm.cli scan`).
+Run everything from the repo root. `uv run` uses the project's `.venv` (where
+`uv sync` installed `eve_mm`), so no `PYTHONPATH` fiddling is needed. Without uv,
+prefix commands with `PYTHONPATH=src` (e.g. `PYTHONPATH=src python -m eve_mm.cli scan`).
 
 ## Strategies
 
@@ -81,7 +83,7 @@ python -m eve_mm.cli backtest --strategy spread_capture --source synthetic --ste
 - **Fill models:** `competitive` (optimistic), `match` (conservative), `resting`
   (realistic default — orders fill only when the market moves through them).
 - **Metrics reported:** total P&L, win rate, max drawdown, profit factor, equity curve
-  (plotted in the GUI's Backtest tab).
+  (plotted in the dashboards' Backtest tab).
 
 To build the most realistic data, record live order books over time and auto-backtest
 as they accumulate:
@@ -93,6 +95,20 @@ python -m eve_mm.cli record --region 10000002 --loop --interval 600 --prune 200 
 
 Details + known limitations in `agents.md` §9.
 
+## Dashboards
+
+Two UIs over the same UI-agnostic engine (`engine/runner.py`):
+
+| | Command | Notes |
+|---|---|---|
+| **Web** | `python -m eve_mm.cli web` | Open http://127.0.0.1:8777. Stdlib HTTP server + single-file frontend — no tkinter, no build step, no JS dependencies. Long operations (scan/paper/backtest) run as background jobs the page polls. `--host` / `--port` to change binding (defaults to local-only). |
+| **Desktop** | `python -m eve_mm.cli gui` | tkinter; needs a display + `python3-tk`. |
+
+Both expose the same five views: **Scan** (live opportunities), **Paper**
+(simulated run + positions), **Backtest** (equity curve + metrics + trades),
+**Control** (config summary, live-trading gate, kill switch), and **Audit**
+(every decision the bot made or refused).
+
 ## Risk & safety
 
 - **Paper mode is the default.** Real orders require `live_trading.enabled = true`
@@ -100,12 +116,15 @@ Details + known limitations in `agents.md` §9.
 - Every order passes risk checks (per-item caps, exposure caps, price bounds,
   per-region budgets) before execution.
 - Every decision — approved, rejected, or errored — is appended to `data/audit.log`.
-- The GUI has a kill switch that blocks live orders for the session and persists it.
+- Both dashboards have a kill switch that blocks live orders for the session and
+  persists it to config.
 
 ## Tests
 
 ```bash
-python3 run_tests.py        # stdlib unittest, no pytest required
+uv run python run_tests.py   # stdlib unittest, no pytest required
+# or, without uv:
+python3 run_tests.py
 ```
 
 ## Logs
@@ -127,14 +146,15 @@ src/eve_mm/          the engine (all new work lives here)
   engine/            paper broker, live executor, risk, portfolio, backtest, runner
   storage/           SQLite snapshot cache + history + recorded snapshots + trades
   gui/               tkinter dashboard (Scan / Paper / Backtest / Control / Audit)
-  web/               web dashboard (stdlib HTTP server + single-file frontend)
+  web/               web dashboard (stdlib HTTP server + job manager + single-file frontend)
   cli.py             headless entry point
 tests/               unittest suite
 config/              config template (config.json is gitignored)
 legacy/              old flat scripts, kept for reference (see legacy/README.md)
 agents.md            architecture, ESI reference, conventions, guardrails
 STARTUP.md           how to get it running
-pyproject.toml       project metadata + deps (for uv / pip install -e .)
+pyproject.toml       project metadata + deps (uv / pip install -e .)
+uv.lock              locked environment (uv sync)
 ```
 
 The original flat scripts (`esi_helpers.py`, `eve_oauth.py`, `gui_tools.py`, etc.)
