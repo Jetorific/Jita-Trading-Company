@@ -77,7 +77,12 @@ Jita-Trading-Company/
         db.py            <- SQLite snapshots, history cache, recorded snapshots, trades
       gui/
         app.py           <- tkinter desktop dashboard (Scan/Paper/Backtest/Control/Audit)
-      cli.py             <- headless entry point (scan/paper/backtest/record/gui)
+      web/
+        app.py           <- WebApp: engine wrapper returning JSON-serializable dicts
+        server.py        <- stdlib ThreadingHTTPServer + routes (cli `web` command)
+        jobs.py          <- background job manager (scan/paper/backtest are async)
+        static/index.html<- single-file frontend (no build step, no JS deps)
+      cli.py             <- headless entry point (scan/paper/backtest/record/gui/web)
   legacy/                <- OLD flat scripts, kept for reference (see legacy/README.md)
     esi_helpers.py, eve_oauth.py, market_tools.py, get_item_data.py,
     universe_data.py, type_id_parse.py, time_of_flight.py, test.py,
@@ -204,14 +209,17 @@ python -m eve_mm.cli auth            # one-time SSO login
 python -m eve_mm.cli scan --region 10000002 --strategy spread_capture
 python -m eve_mm.cli paper --region 10000002     # paper-trade a strategy
 python -m eve_mm.cli gui             # desktop dashboard (needs a display)
+python -m eve_mm.cli web             # web dashboard (browser; default 127.0.0.1:8777)
 ```
 
 - **Headless-testable:** ESI client, order books, strategies, paper engine, risk.
   Test these against live public ESI (no auth needed for market data).
 - **GUI:** tkinter; requires a display + `python3-tk` on the user's machine. Cannot
   be tested in this headless container — write carefully and syntax-check.
-- There is no automated test suite yet; add `tests/` with pytest-style tests for
-  strategy logic and risk checks as the engine stabilizes.
+- **Web dashboard:** stdlib-only HTTP server + single-file frontend; testable
+  headlessly (see `tests/test_web_server.py` — real server on a free port).
+- **Tests:** `tests/` holds a stdlib unittest suite (126 tests); run with
+  `python3 run_tests.py` (no pytest required).
 
 ## 9. Current state / TODO
 
@@ -227,7 +235,7 @@ python -m eve_mm.cli gui             # desktop dashboard (needs a display)
 - [x] tkinter GUI v1 (`gui/app.py`) — Scan / Paper / **Backtest** / Control / Audit tabs;
       syntax-checked; needs a display + python3-tk to run
 - [x] SQLite snapshot cache + trade history + recorded-snapshot store (`storage/db.py`)
-- [x] test suite (84 tests, `python3 run_tests.py`, stdlib unittest)
+- [x] test suite (126 tests, `python3 run_tests.py`, stdlib unittest)
 - [x] backtest harness (`engine/backtest.py`): pluggable data sources + 3 fill models
       (competitive / match / resting) + performance metrics; CLI `backtest` command
 - [x] daily price history fetch + SQLite cache (`market/history.py`, `storage/db.py`)
@@ -237,9 +245,11 @@ python -m eve_mm.cli gui             # desktop dashboard (needs a display)
 - [x] old flat scripts moved to `legacy/` (kept for reference; see `legacy/README.md`)
 - [x] centralized logging (`logging_setup.py`): console + rotating full/error logs in
       `data/logs/`; wired into CLI + GUI; background-thread exceptions captured
+- [x] web dashboard (`web/`): stdlib HTTP server + job manager + single-file
+      frontend (Status/Scan/Paper/Backtest/Control/Audit); `cli web --host --port`;
+      engine is UI-agnostic via runner.py
 - [ ] realistic fill simulation beyond v1: the "resting" model is a good passive
       bound, but a full inventory-aware / queue-position simulation is future work
-- [ ] web dashboard (later, per user — engine is already UI-agnostic via runner.py)
 
 Keep this section updated as work lands.
 

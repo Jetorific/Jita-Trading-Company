@@ -4,3 +4,4 @@ __pycache__
 data/*
 config.json
 auth_tokens.json
+.venv/

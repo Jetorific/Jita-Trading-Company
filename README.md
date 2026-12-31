@@ -16,7 +16,9 @@ how real market makers and quant firms operate.
 
 ```bash
 # 1. core needs only Python 3.10+ and requests
+#    (with uv: `uv sync` creates .venv and installs everything)
 pip install -r requirements.txt
+#    or: uv venv && uv pip install -r requirements.txt
 
 # 2. create your config (then edit regions, fees, risk limits)
 python -m eve_mm.cli init-config
@@ -42,6 +44,9 @@ python -m eve_mm.cli backtest --strategy spread_capture --source recorded --regi
 
 # 8. desktop dashboard (Scan / Paper / Backtest / Control / Audit tabs)
 python -m eve_mm.cli gui
+
+# 9. web dashboard (same tabs, in your browser; default http://127.0.0.1:8777)
+python -m eve_mm.cli web
 ```
 
 Run everything from the repo root. If `eve_mm` isn't on your path, prefix with
@@ -122,12 +127,14 @@ src/eve_mm/          the engine (all new work lives here)
   engine/            paper broker, live executor, risk, portfolio, backtest, runner
   storage/           SQLite snapshot cache + history + recorded snapshots + trades
   gui/               tkinter dashboard (Scan / Paper / Backtest / Control / Audit)
+  web/               web dashboard (stdlib HTTP server + single-file frontend)
   cli.py             headless entry point
 tests/               unittest suite
 config/              config template (config.json is gitignored)
 legacy/              old flat scripts, kept for reference (see legacy/README.md)
 agents.md            architecture, ESI reference, conventions, guardrails
 STARTUP.md           how to get it running
+pyproject.toml       project metadata + deps (for uv / pip install -e .)
 ```
 
 The original flat scripts (`esi_helpers.py`, `eve_oauth.py`, `gui_tools.py`, etc.)

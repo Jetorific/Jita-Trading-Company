@@ -32,6 +32,14 @@ sudo apt install python3-pip python3-tk
 pip install -r requirements.txt
 ```
 
+Or with [uv](https://docs.astral.sh/uv/) (recommended — creates `.venv/` from
+`pyproject.toml` + `uv.lock`):
+
+```bash
+uv sync                      # creates .venv and installs dependencies
+uv run python -m eve_mm.cli scan --region 10000002
+```
+
 ---
 
 ## 2. First run (no account needed)
@@ -122,6 +130,20 @@ Tabs: **Market Scan** (live opportunities), **Paper Trade** (simulated run +
 positions), **Backtest** (run a backtest, see the equity curve + trades),
 **Control** (config summary, live-trading gate, kill switch), **Audit Log**
 (every decision the bot made or refused).
+
+---
+
+## 5b. Run the web dashboard
+
+```bash
+PYTHONPATH=src python -m eve_mm.cli web            # http://127.0.0.1:8777
+PYTHONPATH=src python -m eve_mm.cli web --port 9000
+```
+
+Same tabs as the GUI (Status / Scan / Paper / Backtest / Control / Audit), but in
+your browser — no tkinter or display needed. Long operations (scan/paper/backtest)
+run as background jobs; the page polls for results. Binds to 127.0.0.1 by default
+(local only); use `--host 0.0.0.0` to expose it on your network (mind the kill switch).
 
 ---
 
