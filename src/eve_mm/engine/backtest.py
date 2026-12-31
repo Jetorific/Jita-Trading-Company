@@ -34,7 +34,7 @@ from ..market.history import HistoryCache
 from ..storage.db import MarketDB
 from ..market.universe import Universe
 from ..strategies.base import Strategy, StrategyContext
-from .fills import would_fill
+from .fills import would_fill, QueuePosition
 from .portfolio import Portfolio
 from .risk import RiskManager
 
@@ -264,9 +264,9 @@ class BacktestEngine:
     def __init__(self, strategy: Strategy, source: BacktestSource, config: Config,
                  universe: Universe | None = None, fill_model: str = "competitive",
                  initial_cash: float = 1_000_000_000, risk: RiskManager | None = None):
-        if fill_model not in ("competitive", "match", "resting"):
+        if fill_model not in ("competitive", "match", "resting", "queue"):
             raise ValueError(f"unknown fill_model '{fill_model}' "
-                             "(use competitive | match | resting)")
+                             "(use competitive | match | resting | queue)")
         self.strategy = strategy
         self.source = source
         self.cfg = config
@@ -295,6 +295,8 @@ class BacktestEngine:
     def run(self) -> BacktestResult:
         if self.fill_model == "resting":
             return self._run_resting()
+        if self.fill_model == "queue":
+            return self._run_queue()
         return self._run_immediate()
 
     def _apply_fill(self, opp, ts, trades: list, realized_events: list) -> None:
@@ -368,6 +370,51 @@ class BacktestEngine:
                 else:
                     hit = book.best_bid is not None and book.best_bid >= opp.price
                 if hit:
+                    self._apply_fill(opp, step.timestamp, trades, realized_events)
+                    del pending[key]
+
+            equity = self.portfolio.cash + self._mark_to_market(step.snapshots)
+            equity_curve.append((step.timestamp, equity))
+
+        return self._build_result(equity_curve, trades, realized_events)
+
+    def _run_queue(self) -> BacktestResult:
+        """Fill model: orders REST at their emitted price and fill only when the
+        market moves through them AND the queue ahead of them (same price or better)
+        has been consumed. Queue position is tracked per order via order-book deltas
+        between snapshots (see fills.QueuePosition). Strictly more conservative than
+        `resting`, which ignores queue position. Dedupes by (type, region, action)."""
+        pending: dict[tuple[int, int, str], tuple] = {}  # key -> (opp, QueuePosition)
+        equity_curve: list = []
+        trades: list = []
+        realized_events: list = []
+
+        for step in self.source.steps():
+            ctx = StrategyContext(config=self.cfg, universe=self.universe,
+                                  snapshots=step.snapshots, params=self.strategy.params)
+            opps = self.strategy.scan(ctx)
+
+            # 1. add newly-emitted orders to the book (skip ones already resting)
+            for opp in opps:
+                key = (opp.type_id, opp.region_id, opp.action)
+                if key in pending:
+                    continue
+                decision = self.risk.check(opp, self.portfolio, live=False)
+                if not decision.approved:
+                    continue
+                snap = step.snapshots.get(opp.region_id)
+                book = snap.get_book(opp.type_id) if snap else None
+                if book is None:
+                    continue
+                pending[key] = (opp, QueuePosition.place(book, opp.action == "buy", opp.price))
+
+            # 2. check whether resting orders got hit (market crossed + queue consumed)
+            for key, (opp, qp) in list(pending.items()):
+                snap = step.snapshots.get(opp.region_id)
+                book = snap.get_book(opp.type_id) if snap else None
+                if book is None:
+                    continue
+                if qp.update(book):
                     self._apply_fill(opp, step.timestamp, trades, realized_events)
                     del pending[key]
 

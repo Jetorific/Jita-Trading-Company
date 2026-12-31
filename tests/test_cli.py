@@ -23,6 +23,16 @@ class TestCliParser(unittest.TestCase):
         from eve_mm import cli
         self.assertTrue(hasattr(cli, "cmd_web"))
 
+    def test_backtest_fill_model_includes_queue(self):
+        args = build_parser().parse_args(
+            ["backtest", "--strategy", "spread_capture", "--fill-model", "queue"])
+        self.assertEqual(args.fill_model, "queue")
+
+    def test_backtest_rejects_unknown_fill_model(self):
+        with self.assertRaises(SystemExit):
+            build_parser().parse_args(
+                ["backtest", "--strategy", "x", "--fill-model", "bogus"])
+
 
 class TestCmdWeb(unittest.TestCase):
     def test_cmd_web_delegates_to_run_web(self):

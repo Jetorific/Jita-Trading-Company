@@ -90,6 +90,61 @@ class TestFillModels(unittest.TestCase):
             BacktestEngine(self.strat, source, self.cfg, fill_model="bogus")
 
 
+class TestQueueFillModel(unittest.TestCase):
+    """The 'queue' fill model adds queue-position awareness on top of 'resting'."""
+
+    def setUp(self):
+        self.cfg = Config()
+        self.strat = low_threshold_strategy()
+
+    def test_queue_runs_end_to_end(self):
+        book = make_book(34, 10000002, bids=[(100, 500)], asks=[(110, 500)])
+        source = FixedSource([(0, {10000002: snap(10000002, {34: book})})])
+        r = run_backtest(self.strat, source, self.cfg, fill_model="queue")
+        self.assertEqual(r.strategy_name, "spread_capture")
+        self.assertIsInstance(r.equity_curve, list)
+
+    def test_queue_blocked_by_wall_where_resting_fills(self):
+        # buy@100 rests; the market crosses (ask -> 99) but a 500-unit wall sits
+        # at 100. resting ignores the queue and fills; queue is blocked by it.
+        book0 = make_book(34, 10000002, bids=[(100, 500)], asks=[(110, 500)])
+        book1 = make_book(34, 10000002, bids=[(100, 500)], asks=[(99, 500)])
+        source = FixedSource([
+            (0, {10000002: snap(10000002, {34: book0})}),
+            (1, {10000002: snap(10000002, {34: book1})}),
+        ])
+        r_rest = run_backtest(self.strat, source, self.cfg, fill_model="resting")
+        r_queue = run_backtest(self.strat, source, self.cfg, fill_model="queue")
+        buys_rest = [t for t in r_rest.trades if t["action"] == "buy"]
+        buys_queue = [t for t in r_queue.trades if t["action"] == "buy"]
+        self.assertGreater(len(buys_rest), 0)   # resting fills the buy@100
+        self.assertEqual(len(buys_queue), 0)    # queue blocked by the 500-unit wall
+
+    def test_queue_fills_once_wall_consumed(self):
+        # Same setup, but a third step drains the wall at 100. The crossed flag is
+        # sticky, so the buy fills once the queue ahead is gone.
+        book0 = make_book(34, 10000002, bids=[(100, 500)], asks=[(110, 500)])
+        book1 = make_book(34, 10000002, bids=[(100, 500)], asks=[(99, 500)])
+        book2 = make_book(34, 10000002, bids=[], asks=[(99, 500)])
+        source = FixedSource([
+            (0, {10000002: snap(10000002, {34: book0})}),
+            (1, {10000002: snap(10000002, {34: book1})}),
+            (2, {10000002: snap(10000002, {34: book2})}),
+        ])
+        r = run_backtest(self.strat, source, self.cfg, fill_model="queue")
+        buys = [t for t in r.trades if t["action"] == "buy"]
+        self.assertEqual(len(buys), 1)
+        self.assertEqual(buys[0]["price"], 100)  # filled at the resting price
+
+    def test_queue_never_more_fills_than_resting(self):
+        # On synthetic data, the queue model must be at least as conservative as
+        # resting (fewer or equal fills) — it only adds a constraint.
+        source = SyntheticSource(type_ids=[34], steps=20, seed=3)
+        r_rest = run_backtest(self.strat, source, self.cfg, fill_model="resting")
+        r_queue = run_backtest(self.strat, source, self.cfg, fill_model="queue")
+        self.assertLessEqual(r_queue.num_trades, r_rest.num_trades)
+
+
 class TestSyntheticSource(unittest.TestCase):
     def test_generates_requested_steps(self):
         source = SyntheticSource(type_ids=[34, 35], steps=10, seed=1)

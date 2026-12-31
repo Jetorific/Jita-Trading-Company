@@ -287,8 +287,8 @@ def build_parser() -> argparse.ArgumentParser:
                     help="comma-separated type ids (default: the 7 basic minerals)")
     bt.add_argument("--max-snapshots", type=int, default=None,
                     help="limit how many recorded snapshots to replay (recorded source)")
-    bt.add_argument("--fill-model", choices=["competitive", "match", "resting"], default="resting",
-                    help="fill simulation model (default: resting = realistic)")
+    bt.add_argument("--fill-model", choices=["competitive", "match", "resting", "queue"], default="resting",
+                    help="fill simulation model (default: resting = realistic; queue adds queue-position)")
     bt.add_argument("--starting-cash", type=float, default=1_000_000_000)
     bt.add_argument("--refresh", action="store_true", help="re-fetch history, ignore cache")
 
@@ -307,7 +307,7 @@ def build_parser() -> argparse.ArgumentParser:
                      help="strategy to auto-backtest (required with --auto-backtest)")
     rec.add_argument("--backtest-every", type=int, default=1,
                      help="run the auto-backtest every N recordings (default: every one)")
-    rec.add_argument("--fill-model", choices=["competitive", "match", "resting"], default="resting",
+    rec.add_argument("--fill-model", choices=["competitive", "match", "resting", "queue"], default="resting",
                      help="fill model for the auto-backtest (default: resting)")
     rec.add_argument("--starting-cash", type=float, default=1_000_000_000)
 
