@@ -231,9 +231,9 @@ python -m eve_mm.cli web             # web dashboard (browser; default 127.0.0.1
 - [x] paper-trading engine + risk + audit log (`engine/paper.py`, `engine/risk.py`)
 - [x] live executor with hard gates (`engine/executor.py`)
 - [x] portfolio tracking (`engine/portfolio.py`)
-- [x] CLI (`cli.py`: init-config / auth / scan / paper / backtest / record / gui)
+- [x] CLI (`cli.py`: init-config / auth / scan / paper / backtest / record / gui / web)
 - [x] tkinter GUI v1 (`gui/app.py`) — Scan / Paper / **Backtest** / Control / Audit tabs;
-      syntax-checked; needs a display + python3-tk to run
+      headless-testable parts covered by the test suite; needs a display + python3-tk to run
 - [x] SQLite snapshot cache + trade history + recorded-snapshot store (`storage/db.py`)
 - [x] test suite (126 tests, `python3 run_tests.py`, stdlib unittest)
 - [x] backtest harness (`engine/backtest.py`): pluggable data sources + 3 fill models
