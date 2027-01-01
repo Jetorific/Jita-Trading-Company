@@ -60,7 +60,7 @@ Built-in (see `src/eve_mm/strategies/`):
 
 | Name | Idea |
 |---|---|
-| `spread_capture` | Quote both sides of the bid/ask spread in one region (market making). |
+| `spread_capture` | Quote both sides of the bid/ask spread in one region (market making). Tunable `inventory_skew` (default 0.0): when > 0 and a portfolio is available (backtest/paper), both quotes shift down in proportion to how much of the type is held — sell harder, buy softer as inventory builds. |
 | `regional_arb` | Buy at the ask in one region, sell at the bid in another (cross-region arb). |
 | `buy_order_fill` | Find the strongest buy orders and sell into them profitably (demand-driven). |
 
@@ -85,6 +85,13 @@ python -m eve_mm.cli backtest --strategy spread_capture --source synthetic --ste
   `queue` (resting **plus queue position and proportional fills**: an order fills only
   once the volume queued ahead of it is consumed, then fills incrementally capped by the
   opposite-side book depth — the most conservative/realistic model).
+- **Order expiry:** `--order-duration-days` (default 90 = EVE's standard order duration;
+  pass 0/negative to disable). In the `resting`/`queue` models an unfilled order expires
+  after this long, freeing its (type, region, action) slot so the strategy can re-quote
+  instead of being blocked by a stale order.
+- **Price improvement:** `--price-improvement` makes immediate (crossing) orders in the
+  `competitive`/`match` models fill at the opposite side's best price rather than the
+  order's own emitted price (more realistic for taker-style fills).
 - **Metrics reported:** total P&L, win rate, max drawdown, profit factor, equity curve
   (plotted in the dashboards' Backtest tab).
 

@@ -133,6 +133,17 @@ to record a watchlist instead of a whole region (smaller database).
 `--auto-backtest` runs a backtest over the recordings every `--backtest-every`
 snapshots and prints P&L/drawdown — the "set it running and watch" workflow.
 
+Tune the backtest itself with:
+- `--fill-model` — `resting` (realistic default) or `queue` (most conservative:
+  queue position + proportional fills); `competitive`/`match` are the optimistic /
+  pessimistic bounds.
+- `--order-duration-days` — how long an unfilled order rests before it expires and
+  frees its slot for re-quoting (default 90 = EVE's standard; 0 disables).
+- `--price-improvement` — fill crossing orders at the opposite side's best price
+  instead of their emitted price.
+
+Full fill-model reference + known limitations in `agents.md` §9.
+
 ---
 
 ## 5. Run the web dashboard (recommended)
