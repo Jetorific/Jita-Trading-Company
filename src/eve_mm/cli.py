@@ -177,7 +177,8 @@ def cmd_backtest(args) -> int:
           f"(fill_model={args.fill_model})...\n")
     result = run_backtest(strat, source, cfg, fill_model=args.fill_model,
                           initial_cash=args.starting_cash,
-                          order_duration_days=args.order_duration_days)
+                          order_duration_days=args.order_duration_days,
+                          price_improvement=args.price_improvement)
     print(result.summary())
     return 0
 
@@ -193,7 +194,8 @@ def _run_auto_backtest(cfg, db, region_id: int, args) -> None:
     source = RecordedSource(db, region_id)
     result = run_backtest(strat, source, cfg, fill_model=args.fill_model,
                           initial_cash=args.starting_cash,
-                          order_duration_days=args.order_duration_days)
+                          order_duration_days=args.order_duration_days,
+                          price_improvement=args.price_improvement)
     print(f"\n--- auto-backtest: {args.strategy} on recorded data (region {region_id}, "
           f"{db.recording_count(region_id)} snapshots) ---")
     print(result.summary())
@@ -294,6 +296,9 @@ def build_parser() -> argparse.ArgumentParser:
     bt.add_argument("--order-duration-days", type=float, default=90.0,
                     help="resting orders expire after this many days (EVE market orders have a "
                          "limited duration; default 90). Pass 0 or a negative value to disable expiry.")
+    bt.add_argument("--price-improvement", action="store_true",
+                    help="fill immediate (competitive/match) orders at the opposite side's best "
+                         "price (price improvement) instead of their emitted price")
     bt.add_argument("--starting-cash", type=float, default=1_000_000_000)
     bt.add_argument("--refresh", action="store_true", help="re-fetch history, ignore cache")
 
@@ -317,6 +322,9 @@ def build_parser() -> argparse.ArgumentParser:
     rec.add_argument("--order-duration-days", type=float, default=90.0,
                      help="resting orders expire after this many days in the auto-backtest "
                           "(default 90). Pass 0 or a negative value to disable expiry.")
+    rec.add_argument("--price-improvement", action="store_true",
+                     help="fill immediate orders at the opposite side's best price (price "
+                          "improvement) in the auto-backtest")
     rec.add_argument("--starting-cash", type=float, default=1_000_000_000)
 
     sub.add_parser("gui", help="launch desktop dashboard")

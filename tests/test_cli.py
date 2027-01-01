@@ -40,6 +40,17 @@ class TestCliParser(unittest.TestCase):
             ["backtest", "--strategy", "spread_capture", "--order-duration-days", "30"])
         self.assertEqual(args.order_duration_days, 30.0)
 
+    def test_backtest_price_improvement_default_and_flag(self):
+        args = build_parser().parse_args(["backtest", "--strategy", "spread_capture"])
+        self.assertFalse(args.price_improvement)
+        args = build_parser().parse_args(
+            ["backtest", "--strategy", "spread_capture", "--price-improvement"])
+        self.assertTrue(args.price_improvement)
+
+    def test_record_price_improvement_flag(self):
+        args = build_parser().parse_args(["record", "--price-improvement"])
+        self.assertTrue(args.price_improvement)
+
 
 class TestCmdWeb(unittest.TestCase):
     def test_cmd_web_delegates_to_run_web(self):

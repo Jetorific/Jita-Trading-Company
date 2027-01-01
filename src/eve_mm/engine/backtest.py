@@ -283,7 +283,8 @@ class BacktestEngine:
     def __init__(self, strategy: Strategy, source: BacktestSource, config: Config,
                  universe: Universe | None = None, fill_model: str = "competitive",
                  initial_cash: float = 1_000_000_000, risk: RiskManager | None = None,
-                 order_duration_days: float | None = 90.0):
+                 order_duration_days: float | None = 90.0,
+                 price_improvement: bool = False):
         if fill_model not in ("competitive", "match", "resting", "queue"):
             raise ValueError(f"unknown fill_model '{fill_model}' "
                              "(use competitive | match | resting | queue)")
@@ -294,6 +295,12 @@ class BacktestEngine:
         self.fill_model = fill_model
         self.initial_cash = initial_cash
         self.risk = risk or RiskManager(config)
+        # Price improvement: when an order fills by crossing the spread (the immediate
+        # competitive/match models), fill it at the opposite side's best price instead of
+        # its own emitted price — a better price for the bot. Only applied when that price
+        # is genuinely more favorable than the emitted price. Off by default (fills are
+        # priced at the emitted price, a conservative simplification).
+        self.price_improvement = price_improvement
         # EVE market orders expire after a duration (default 90 days). Resting orders
         # in the resting/queue fill models are dropped once older than this, freeing
         # their (type, region, action) slot so the strategy can re-quote. None (or a
@@ -327,23 +334,39 @@ class BacktestEngine:
         return self._run_immediate()
 
     def _apply_fill(self, opp, ts, trades: list, realized_events: list,
-                    volume: int | None = None) -> None:
+                    volume: int | None = None, price: float | None = None) -> None:
         """Apply a filled opportunity to the portfolio and record it.
 
         `volume` allows partial fills (the queue fill model fills incrementally);
-        it defaults to the opportunity's full volume."""
+        it defaults to the opportunity's full volume. `price` overrides the fill price
+        (used by price improvement); it defaults to the opportunity's emitted price."""
         vol = opp.volume if volume is None else volume
+        fill_price = opp.price if price is None else price
         if opp.action == "buy":
-            self.portfolio.apply_buy(opp.type_id, opp.region_id, vol, opp.price)
+            self.portfolio.apply_buy(opp.type_id, opp.region_id, vol, fill_price)
             trades.append({"ts": ts, "type_id": opp.type_id, "region_id": opp.region_id,
-                           "action": "buy", "price": opp.price, "volume": vol, "pnl": None})
+                           "action": "buy", "price": fill_price, "volume": vol, "pnl": None})
         else:
             pnl_before = self.portfolio.realized_pnl
-            self.portfolio.apply_sell(opp.type_id, opp.region_id, vol, opp.price)
+            self.portfolio.apply_sell(opp.type_id, opp.region_id, vol, fill_price)
             pnl_delta = self.portfolio.realized_pnl - pnl_before
             realized_events.append((ts, pnl_delta))
             trades.append({"ts": ts, "type_id": opp.type_id, "region_id": opp.region_id,
-                           "action": "sell", "price": opp.price, "volume": vol, "pnl": pnl_delta})
+                           "action": "sell", "price": fill_price, "volume": vol, "pnl": pnl_delta})
+
+    def _improved_price(self, opp, book) -> float:
+        """Opposite-side best price for `opp` if it's more favorable than the emitted
+        price, else the emitted price. A buy improves at the best ask (pay less); a sell
+        improves at the best bid (receive more)."""
+        if book is None:
+            return opp.price
+        if opp.action == "buy":
+            if book.best_ask is not None and book.best_ask < opp.price:
+                return book.best_ask
+        else:
+            if book.best_bid is not None and book.best_bid > opp.price:
+                return book.best_bid
+        return opp.price
 
     def _run_immediate(self) -> BacktestResult:
         """Fill model: orders fill immediately if competitive/match with the book."""
@@ -359,9 +382,14 @@ class BacktestEngine:
                 decision = self.risk.check(opp, self.portfolio, live=False)
                 if not decision.approved:
                     continue
-                if not would_fill(opp, step.snapshots.get(opp.region_id), self.fill_model):
+                snap = step.snapshots.get(opp.region_id)
+                if not would_fill(opp, snap, self.fill_model):
                     continue
-                self._apply_fill(opp, step.timestamp, trades, realized_events)
+                fill_price = opp.price
+                if self.price_improvement:
+                    fill_price = self._improved_price(
+                        opp, snap.get_book(opp.type_id) if snap else None)
+                self._apply_fill(opp, step.timestamp, trades, realized_events, price=fill_price)
             equity = self.portfolio.cash + self._mark_to_market(step.snapshots)
             equity_curve.append((step.timestamp, equity))
 
@@ -509,9 +537,11 @@ class BacktestEngine:
 
 def run_backtest(strategy: Strategy, source: BacktestSource, config: Config,
                  fill_model: str = "competitive", initial_cash: float = 1_000_000_000,
-                 order_duration_days: float | None = 90.0) -> BacktestResult:
+                 order_duration_days: float | None = 90.0,
+                 price_improvement: bool = False) -> BacktestResult:
     """Convenience wrapper used by the CLI/GUI."""
     engine = BacktestEngine(strategy, source, config, fill_model=fill_model,
                             initial_cash=initial_cash,
-                            order_duration_days=order_duration_days)
+                            order_duration_days=order_duration_days,
+                            price_improvement=price_improvement)
     return engine.run()

@@ -13,7 +13,7 @@ from eve_mm.engine.backtest import (
 from eve_mm.esi.models import PriceHistoryPoint
 from eve_mm.market.book import MarketSnapshot
 from eve_mm.storage.db import MarketDB
-from eve_mm.strategies import get_strategy
+from eve_mm.strategies import get_strategy, Opportunity, Strategy
 from tests.helpers import make_book, make_order
 
 
@@ -38,6 +38,25 @@ def low_threshold_strategy():
     return get_strategy("spread_capture", {
         "min_spread_pct": 0.0, "max_spread_pct": 10.0, "min_depth": 1,
         "max_position_isk": 1_000_000, "max_opportunities": 10})
+
+
+class AggressiveBuy(Strategy):
+    """Test strategy: emits a BUY one tick ABOVE the best ask, i.e. crossing the
+    spread, so the immediate fill models price it with/without improvement."""
+    name = "aggressive_buy"
+
+    def scan(self, ctx):
+        opps = []
+        for region_id, snap in ctx.snapshots.items():
+            for type_id, book in snap.books.items():
+                if book.best_ask is None:
+                    continue
+                price = book.best_ask + 1.0
+                opps.append(Opportunity(
+                    strategy=self.name, type_id=type_id, region_id=region_id,
+                    action="buy", price=price, volume=100,
+                    est_margin_pct=0.0, est_profit_isk=0.0))
+        return opps
 
 
 # ---- tests -----------------------------------------------------------------
@@ -219,6 +238,57 @@ class TestOrderExpiry(unittest.TestCase):
         buys = [t for t in r.trades if t["action"] == "buy"]
         self.assertGreaterEqual(len(buys), 1)
         self.assertEqual(buys[0]["price"], 105)
+
+
+class TestPriceImprovement(unittest.TestCase):
+    """price_improvement fills immediate (crossing) orders at the opposite side's
+    best price instead of the emitted price. Resting/queue models are unaffected."""
+
+    def setUp(self):
+        self.cfg = Config()
+
+    def _source(self):
+        book = make_book(34, 10000002, bids=[(100, 500)], asks=[(110, 500)])
+        return FixedSource([(0, {10000002: snap(10000002, {34: book})})])
+
+    def _opp(self, action, price):
+        return Opportunity(strategy="t", type_id=34, region_id=10000002, action=action,
+                           price=price, volume=100, est_margin_pct=0.0, est_profit_isk=0.0)
+
+    def test_improved_price_helper(self):
+        engine = BacktestEngine(AggressiveBuy(), self._source(), self.cfg,
+                                fill_model="competitive")
+        book = make_book(34, 10000002, bids=[(100, 500)], asks=[(110, 500)])
+        # buy at 111, best_ask 110 (better) -> improved to 110
+        self.assertEqual(engine._improved_price(self._opp("buy", 111), book), 110)
+        # buy at 105, best_ask 110 (not better) -> stays 105
+        self.assertEqual(engine._improved_price(self._opp("buy", 105), book), 105)
+        # sell at 109, best_bid 100 (not better) -> stays 109
+        self.assertEqual(engine._improved_price(self._opp("sell", 109), book), 109)
+        # no book -> emitted price
+        self.assertEqual(engine._improved_price(self._opp("buy", 111), None), 111)
+
+    def test_end_to_end_buy_fill_price(self):
+        # AggressiveBuy emits buy at best_ask+1 = 111. competitive fills it
+        # (111 >= best_bid 100). Without improvement: priced 111. With: priced 110.
+        r_off = run_backtest(AggressiveBuy(), self._source(), self.cfg,
+                             fill_model="competitive", price_improvement=False)
+        r_on = run_backtest(AggressiveBuy(), self._source(), self.cfg,
+                            fill_model="competitive", price_improvement=True)
+        buys_off = [t for t in r_off.trades if t["action"] == "buy"]
+        buys_on = [t for t in r_on.trades if t["action"] == "buy"]
+        self.assertEqual(len(buys_off), 1)
+        self.assertEqual(len(buys_on), 1)
+        self.assertEqual(buys_off[0]["price"], 111)
+        self.assertEqual(buys_on[0]["price"], 110)
+
+    def test_resting_model_unaffected_by_flag(self):
+        # resting prices at the emitted price regardless of the flag
+        r = run_backtest(AggressiveBuy(), self._source(), self.cfg,
+                         fill_model="resting", price_improvement=True)
+        buys = [t for t in r.trades if t["action"] == "buy"]
+        self.assertEqual(len(buys), 1)
+        self.assertEqual(buys[0]["price"], 111)  # emitted price, not improved
 
 
 class TestSyntheticSource(unittest.TestCase):

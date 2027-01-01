@@ -255,10 +255,12 @@ python -m eve_mm.cli web             # web dashboard (browser; default 127.0.0.1
 - [x] proportional (partial) fills in the `queue` model: an order fills incrementally,
       capped by the opposite-side book depth at its price; the unfilled remainder carries
       over across steps. (First swing at inventory-aware fill simulation.)
-- [ ] inventory-aware fill simulation — remaining: model how the bot's own resting orders
-      impact the book (strategies currently read a book that excludes the bot's own orders),
-      and fill at the opposite side's price (price improvement) rather than the order's own
-      emitted price.
+- [x] inventory-aware fill simulation — price improvement: immediate (crossing) orders in the
+      `competitive`/`match` fill models now fill at the opposite side's best price rather than
+      the order's own emitted price (`--price-improvement`, default off). Resting/queue models
+      are unaffected (they already price at the emitted price).
+- [ ] inventory-aware fill simulation — book impact: model how the bot's own resting orders
+      impact the book (strategies currently read a book that excludes the bot's own orders).
 - [ ] trade-flow-based fill simulation: drive fills from actual traded volume instead of
       order-book deltas (deltas conflate fills with cancellations).
 - [x] inventory-aware repricing: `spread_capture` gained an `inventory_skew` param (default
@@ -310,6 +312,12 @@ frees the order's (type, region, action) slot so the strategy can re-quote rathe
 blocked forever by a stale unfilled order. Expiry uses each source's timestamps (real
 seconds for `recorded`, parsed dates for `history`; synthetic step indices never reach a
 day-based threshold, so orders simply don't expire there).
+
+**Price improvement:** with `--price-improvement`, immediate (crossing) orders in the
+`competitive`/`match` models fill at the opposite side's best price rather than the order's
+own emitted price (a buy at/above the ask fills at the ask; a sell at/below the bid fills at
+the bid). More realistic for taker-style fills. Off by default; the `resting`/`queue` models
+are unaffected (they already price at the emitted price).
 
 ```bash
 python -m eve_mm.cli backtest --strategy spread_capture --source synthetic --steps 200 --seed 42
