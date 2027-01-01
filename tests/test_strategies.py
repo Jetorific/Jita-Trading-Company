@@ -1,6 +1,7 @@
 import unittest
 
 from eve_mm.config import Config
+from eve_mm.engine.portfolio import Portfolio
 from eve_mm.esi.models import TypeInfo
 from eve_mm.strategies import (
     get_strategy, available_strategies, round_trip_margin, StrategyContext,
@@ -8,12 +9,21 @@ from eve_mm.strategies import (
 from tests.helpers import make_book, make_snapshot, make_universe
 
 
-def make_ctx(snapshots, params=None, fees=(0.02, 0.015), types=None):
+def make_ctx(snapshots, params=None, fees=(0.02, 0.015), types=None, portfolio=None):
     cfg = Config()
     cfg.fees.broker_fee_pct, cfg.fees.sales_tax_pct = fees
     universe = make_universe(types or {})
     return StrategyContext(config=cfg, universe=universe,
-                           snapshots=snapshots, params=params or {})
+                           snapshots=snapshots, params=params or {},
+                           portfolio=portfolio)
+
+
+def portfolio_holding(type_id, region_id, volume, price=100.0):
+    """A Portfolio with `volume` units of (type_id, region_id) bought at `price`."""
+    p = Portfolio(broker_fee=0.02, sales_tax=0.015, cash=1_000_000_000)
+    if volume > 0:
+        p.apply_buy(type_id, region_id, volume, price)
+    return p
 
 
 class TestRegistry(unittest.TestCase):
@@ -102,6 +112,69 @@ class TestSpreadCapture(unittest.TestCase):
         ctx = make_ctx({10000002: snap}, params={"min_spread_pct": 0.0})
         opps = get_strategy("spread_capture").scan(ctx)
         self.assertEqual(opps, [])
+
+
+class TestInventoryAwareRepricing(unittest.TestCase):
+    """spread_capture's inventory_skew shifts quotes based on held inventory."""
+
+    def _scan(self, portfolio, inventory_skew):
+        book = make_book(34, 10000002, bids=[(100, 200)], asks=[(110, 200)])
+        snap = make_snapshot(10000002, {34: book})
+        ctx = make_ctx({10000002: snap},
+                       params={"min_spread_pct": 0.02, "max_position_isk": 1_000_000,
+                               "inventory_skew": inventory_skew},
+                       portfolio=portfolio)
+        opps = get_strategy("spread_capture", ctx.params).scan(ctx)
+        buy = next(o for o in opps if o.action == "buy")
+        sell = next(o for o in opps if o.action == "sell")
+        return buy, sell
+
+    def test_skew_zero_quotes_at_touch_even_with_inventory(self):
+        # default behaviour: inventory present but skew=0 -> no shift
+        buy, sell = self._scan(portfolio_holding(34, 10000002, 5000), 0.0)
+        self.assertEqual(buy.price, 100)
+        self.assertEqual(sell.price, 110)
+
+    def test_skew_shifts_quotes_down_with_inventory(self):
+        # ref_volume = 1_000_000/100 = 10_000; pos_frac = 5_000/10_000 = 0.5
+        # shift = 0.5 * 0.5 = 0.25 -> buy 75, sell 82.5
+        buy, sell = self._scan(portfolio_holding(34, 10000002, 5000), 0.5)
+        self.assertAlmostEqual(buy.price, 75.0)
+        self.assertAlmostEqual(sell.price, 82.5)
+
+    def test_skew_caps_at_full_position(self):
+        # holding >= ref_volume saturates pos_frac at 1.0 -> shift = skew
+        buy, sell = self._scan(portfolio_holding(34, 10000002, 20_000), 0.5)
+        self.assertAlmostEqual(buy.price, 50.0)   # 100 * (1 - 0.5)
+        self.assertAlmostEqual(sell.price, 55.0)  # 110 * (1 - 0.5)
+
+    def test_skew_no_inventory_no_shift(self):
+        buy, sell = self._scan(portfolio_holding(34, 10000002, 0), 0.5)
+        self.assertEqual(buy.price, 100)
+        self.assertEqual(sell.price, 110)
+
+    def test_skew_no_portfolio_no_shift(self):
+        # stateless scan (portfolio=None) must not crash and quotes at the touch
+        buy, sell = self._scan(None, 0.5)
+        self.assertEqual(buy.price, 100)
+        self.assertEqual(sell.price, 110)
+
+    def test_skew_preserves_spread_pct_and_margin(self):
+        # proportional shift keeps spread_pct and net margin unchanged
+        book = make_book(34, 10000002, bids=[(100, 200)], asks=[(110, 200)])
+        snap = make_snapshot(10000002, {34: book})
+        ctx0 = make_ctx({10000002: snap},
+                        params={"min_spread_pct": 0.02, "max_position_isk": 1_000_000,
+                                "inventory_skew": 0.0})
+        ctx1 = make_ctx({10000002: snap},
+                        params={"min_spread_pct": 0.02, "max_position_isk": 1_000_000,
+                                "inventory_skew": 0.5},
+                        portfolio=portfolio_holding(34, 10000002, 5000))
+        o0 = get_strategy("spread_capture", ctx0.params).scan(ctx0)
+        o1 = get_strategy("spread_capture", ctx1.params).scan(ctx1)
+        m0 = next(o for o in o0 if o.action == "buy").est_margin_pct
+        m1 = next(o for o in o1 if o.action == "buy").est_margin_pct
+        self.assertAlmostEqual(m0, m1)
 
 
 class TestRegionalArb(unittest.TestCase):

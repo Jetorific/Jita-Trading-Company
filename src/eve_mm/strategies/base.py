@@ -21,6 +21,7 @@ from typing import Any, TYPE_CHECKING
 
 if TYPE_CHECKING:
     from ..config import Config
+    from ..engine.portfolio import Portfolio
     from ..market.book import MarketSnapshot
     from ..market.universe import Universe
 
@@ -57,6 +58,10 @@ class StrategyContext:
     universe: "Universe"
     snapshots: dict[int, "MarketSnapshot"]   # region_id -> snapshot
     params: dict[str, Any] = field(default_factory=dict)
+    # Read-only position tracking, available in backtest/paper runs. None for
+    # stateless scans (e.g. the CLI/GUI `scan` path), so inventory-aware strategies
+    # must tolerate it being absent.
+    portfolio: "Portfolio | None" = None
 
     def book(self, region_id: int, type_id: int):
         """Convenience: order book for a type in a region, or None."""
@@ -66,6 +71,12 @@ class StrategyContext:
     def type_name(self, type_id: int) -> str:
         info = self.universe._types.get(type_id)
         return info.name if info else f"type#{type_id}"
+
+    def held_volume(self, type_id: int, region_id: int) -> int:
+        """Units of `type_id` currently held in `region_id` (0 if no portfolio)."""
+        if self.portfolio is None:
+            return 0
+        return self.portfolio.position(type_id, region_id).volume
 
 
 # ---------------------------------------------------------------------------

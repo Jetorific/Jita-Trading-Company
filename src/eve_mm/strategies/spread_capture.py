@@ -4,9 +4,14 @@ Quote both sides of the bid/ask spread in a single region. For each type with a
 wide-enough, liquid spread, emit a BUY at the best bid and a SELL at the best ask.
 If both fill, the round-trip margin is the spread minus fees.
 
-This is the classic market-making starter. Improvements the user can try:
+This is the classic market-making starter. Inventory-aware repricing is now
+available: set `inventory_skew` > 0 (and run in a context that exposes a
+portfolio, e.g. backtest/paper) to shift both quotes down in proportion to how
+much of the type you already hold — a full position makes you a more aggressive
+seller and a less aggressive buyer. Default 0.0 quotes at the touch.
+
+Other improvements the user can try:
   - quote inside the spread for priority (vs. joining the touch)
-  - inventory-aware repricing (widen/narrow quotes based on current position)
   - skip types where you'd be stuck holding inventory
 """
 from __future__ import annotations
@@ -27,6 +32,7 @@ class SpreadCapture(Strategy):
             "min_depth": 100,
             "max_position_isk": 50_000_000,
             "max_opportunities": 50,
+            "inventory_skew": 0.0,   # 0 = quote at the touch; >0 shifts quotes down with inventory
         }
 
     @classmethod
@@ -44,6 +50,11 @@ class SpreadCapture(Strategy):
                                  "help": "Max ISK to allocate per type."},
             "max_opportunities": {"type": int, "default": 50, "min": 1,
                                   "help": "Cap on emitted opportunities (best first)."},
+            "inventory_skew": {"type": float, "default": 0.0, "min": 0.0, "max": 1.0,
+                               "help": "Inventory-aware repricing strength. 0 quotes at the touch; "
+                                       ">0 shifts both quotes down in proportion to how much of the "
+                                       "type you hold (full position => sell harder, buy softer). "
+                                       "Only active when a portfolio is available (backtest/paper)."},
         }
 
     def scan(self, ctx: StrategyContext) -> list[Opportunity]:
@@ -65,8 +76,22 @@ class SpreadCapture(Strategy):
                 if book.ask_depth() < self.params["min_depth"]:
                     continue
 
+                # Inventory-aware repricing: shift both quotes down in proportion to
+                # how much of the type we already hold (sell harder, buy softer).
+                buy_price = book.best_bid
+                sell_price = book.best_ask
+                skew = self.params.get("inventory_skew", 0.0)
+                if skew > 0 and ctx.portfolio is not None:
+                    ref_volume = (self.params["max_position_isk"] / book.best_bid
+                                  if book.best_bid > 0 else 0.0)
+                    inv_volume = ctx.held_volume(type_id, region_id)
+                    pos_frac = min(1.0, inv_volume / ref_volume) if ref_volume > 0 else 0.0
+                    shift = skew * pos_frac
+                    buy_price = book.best_bid * (1.0 - shift)
+                    sell_price = book.best_ask * (1.0 - shift)
+
                 margin_pct, profit_per_unit = round_trip_margin(
-                    book.best_bid, book.best_ask, fee, tax)
+                    buy_price, sell_price, fee, tax)
                 if margin_pct <= 0:
                     continue
 
@@ -75,16 +100,16 @@ class SpreadCapture(Strategy):
                     continue
 
                 pair_id = f"{self.name}:{region_id}:{type_id}"
-                rationale = (f"spread {spread_pct:.2%} | bid {book.best_bid:,.0f} "
-                             f"ask {book.best_ask:,.0f} | net margin {margin_pct:.2%}")
+                rationale = (f"spread {spread_pct:.2%} | bid {buy_price:,.0f} "
+                             f"ask {sell_price:,.0f} | net margin {margin_pct:.2%}")
                 opps.append(Opportunity(
                     strategy=self.name, type_id=type_id, region_id=region_id,
-                    action="buy", price=book.best_bid, volume=volume,
+                    action="buy", price=buy_price, volume=volume,
                     est_margin_pct=margin_pct, est_profit_isk=profit_per_unit * volume,
                     rationale=rationale, metadata={"pair_id": pair_id, "leg": "buy"}))
                 opps.append(Opportunity(
                     strategy=self.name, type_id=type_id, region_id=region_id,
-                    action="sell", price=book.best_ask, volume=volume,
+                    action="sell", price=sell_price, volume=volume,
                     est_margin_pct=margin_pct, est_profit_isk=profit_per_unit * volume,
                     rationale=rationale, metadata={"pair_id": pair_id, "leg": "sell"}))
 

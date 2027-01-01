@@ -353,7 +353,7 @@ class BacktestEngine:
 
         for step in self.source.steps():
             ctx = StrategyContext(config=self.cfg, universe=self.universe,
-                                  snapshots=step.snapshots, params=self.strategy.params)
+                                  snapshots=step.snapshots, params=self.strategy.params, portfolio=self.portfolio)
             opps = self.strategy.scan(ctx)
             for opp in opps:
                 decision = self.risk.check(opp, self.portfolio, live=False)
@@ -388,7 +388,7 @@ class BacktestEngine:
                     if now_epoch - emission_epoch > max_age:
                         del pending[key]
             ctx = StrategyContext(config=self.cfg, universe=self.universe,
-                                  snapshots=step.snapshots, params=self.strategy.params)
+                                  snapshots=step.snapshots, params=self.strategy.params, portfolio=self.portfolio)
             opps = self.strategy.scan(ctx)
 
             # 1. add newly-emitted orders to the book (skip ones already resting)
@@ -441,7 +441,7 @@ class BacktestEngine:
                     if now_epoch - emission_epoch > max_age:
                         del pending[key]
             ctx = StrategyContext(config=self.cfg, universe=self.universe,
-                                  snapshots=step.snapshots, params=self.strategy.params)
+                                  snapshots=step.snapshots, params=self.strategy.params, portfolio=self.portfolio)
             opps = self.strategy.scan(ctx)
 
             # 1. add newly-emitted orders to the book (skip ones already resting)
