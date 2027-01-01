@@ -261,8 +261,10 @@ python -m eve_mm.cli web             # web dashboard (browser; default 127.0.0.1
       emitted price.
 - [ ] trade-flow-based fill simulation: drive fills from actual traded volume instead of
       order-book deltas (deltas conflate fills with cancellations).
-- [ ] inventory-aware repricing: let a strategy widen/narrow its quotes based on current
-      position (a listed `spread_capture` improvement idea).
+- [x] inventory-aware repricing: `spread_capture` gained an `inventory_skew` param (default
+      0.0 = quote at the touch). When > 0 and a portfolio is available (backtest/paper), both
+      quotes shift down in proportion to how much of the type is held (full position => sell
+      harder, buy softer). `StrategyContext` now exposes a read-only `portfolio` + `held_volume()`.
 - [x] order duration / expiry: resting orders in the `resting`/`queue` fill models now
       expire after `order_duration_days` (default 90 = EVE's standard; `--order-duration-days`,
       pass 0/negative to disable). Expiry frees the order's (type, region, action) slot so
